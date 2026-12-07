@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/faustbrian/go-circuit-breaker v1.1.0
-	github.com/faustbrian/go-retry/v3 v3.1.0
+	github.com/faustbrian/go-retry/v3 v3.2.0
 	go.uber.org/goleak v1.3.0
 	golang.org/x/net v0.63.0
 	golang.org/x/oauth2 v0.38.0
