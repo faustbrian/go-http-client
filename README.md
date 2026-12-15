@@ -42,7 +42,7 @@ response. Consuming response helpers take and close body ownership.
 Use the root v3 release's major-qualified module and import path:
 
 ```sh
-go get github.com/faustbrian/go-http-client/v3@v3.0.0
+go get github.com/faustbrian/go-http-client/v3@v3.1.0
 ```
 
 ## Quick start
