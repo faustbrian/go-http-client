@@ -316,6 +316,11 @@ func selectIdempotencyKey(request *http.Request, options resolvedIdempotencyOpti
 		return contextKey, nil
 	}
 	if len(headerValues) == 1 {
+		// A key from a client-wide default header would repeat across
+		// operations and defeat deduplication.
+		if jsonDefaultHeaderName(request.Context(), options.header) {
+			return IdempotencyKey{}, ErrInvalidIdempotencyKey
+		}
 		if !validIdempotencyKey(headerValues[0], options.maximumLength) {
 			return IdempotencyKey{}, ErrInvalidIdempotencyKey
 		}

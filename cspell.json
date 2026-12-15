@@ -453,6 +453,8 @@
     "xorshift",
     "yaronf",
     "zeroized",
-    "zxinggo"
+    "zxinggo",
+    "httpclienttest",
+    "goretry"
   ]
 }

@@ -121,6 +121,22 @@ type Config struct {
 	// Telemetry enables operation and physical-attempt observation and header
 	// propagation without installing a mandatory exporter or logger.
 	Telemetry *TelemetryOptions
+	// BaseURL is the absolute HTTP(S) URL, without user information, a query or
+	// a fragment, that GetJSON and PostJSON resolve their relative references
+	// against. Empty makes those helpers fail; Do never reads it.
+	BaseURL string
+	// Header is copied and sent by GetJSON and PostJSON at LayerClient, below
+	// every other request layer, for client-wide values only. Authorization,
+	// Proxy-Authorization, Cookie, Idempotency-Key and fields the request
+	// framing owns are rejected; register authentication or idempotency
+	// middleware for those, and idempotency middleware refuses a key under a
+	// custom header name that came from here. Its names are removed from every
+	// attempt, including a followed redirect, whose origin differs from
+	// BaseURL; see GetJSON for how origins compare. Do never reads it.
+	Header http.Header
+	// MaximumJSONBodyBytes bounds response bytes GetJSON and PostJSON decode;
+	// zero selects 8 MiB and the maximum is 1 GiB.
+	MaximumJSONBodyBytes int64
 }
 
 // Client executes standard HTTP requests and owns their operation lifecycle.
@@ -134,6 +150,8 @@ type Client struct {
 	egress         *EgressPolicy
 	profile        PolicyProfileID
 	policy         PolicyOverrides
+	json           jsonDefaults
+	jsonPipeline   Pipeline
 
 	context context.Context
 	cancel  context.CancelFunc
@@ -203,6 +221,10 @@ func New(config Config) (*Client, error) {
 	if config.TLS != nil && config.Transport != nil {
 		return nil, fmt.Errorf("%w: TLS policy requires the standard transport", ErrInvalidConfig)
 	}
+	jsonDefaults, err := newJSONDefaults(config)
+	if err != nil {
+		return nil, err
+	}
 	clientPolicy := clonePolicyOverrides(config.Policy)
 	resolvedPolicy, err := ResolvePolicy(config.Profile, clientPolicy, PolicyOverrides{})
 	if err != nil {
@@ -233,6 +255,18 @@ func New(config Config) (*Client, error) {
 		}
 
 		return nil, errors.Join(fmt.Errorf("%w: %w", ErrInvalidConfig, err), closeErr)
+	}
+
+	jsonPipeline := pipeline
+	if jsonDefaults.originGuard != nil {
+		if jsonPipeline, err = pipeline.With(*jsonDefaults.originGuard); err != nil {
+			var closeErr error
+			if session != nil {
+				closeErr = session.closeJar()
+			}
+
+			return nil, errors.Join(fmt.Errorf("%w: %w", ErrInvalidConfig, err), closeErr)
+		}
 	}
 
 	timeout := resolvedPolicy.Values().OperationTimeout
@@ -286,6 +320,8 @@ func New(config Config) (*Client, error) {
 		egress:         config.Egress,
 		profile:        resolvedPolicy.Profile(),
 		policy:         clientPolicy,
+		json:           jsonDefaults,
+		jsonPipeline:   jsonPipeline,
 		context:        lifecycleContext,
 		cancel:         cancel,
 		bodies:         make(map[*managedBody]struct{}),

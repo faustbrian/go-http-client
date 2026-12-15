@@ -24,6 +24,23 @@ must be between 2 and 100. Zero duration fields select the finite defaults in
 the example. The client-wide total timeout and caller deadline remain outer
 bounds.
 
+`NewDefaultRetryMiddleware` is the one-call preset: it registers `retry` with
+three attempts, these default bounds and `RetryUnsafeWithIdempotency`. Under
+the default policy below it repeats `POST` and `PATCH` only when idempotency
+middleware applied a key, so a `POST` without one is sent exactly once.
+
+```go
+retry, err := httpclient.NewDefaultRetryMiddleware()
+```
+
+`Do` returns the go-retry terminal error described below when the preset stops
+on a retryable status. `GetJSON` and `PostJSON` join that error with an
+`*HTTPStatusError` for the final status, so `errors.As` finds either one. This
+also holds for elapsed-budget and cancellation stops during backoff, whose
+status comes from the last history entry. The joined status error carries no
+headers, request ID or excerpt, and its `Retryable` is false, as
+`ClassifyResponse` reports without a retry classifier.
+
 Provider contracts with a non-exponential schedule can set `Delays` instead:
 
 ```go

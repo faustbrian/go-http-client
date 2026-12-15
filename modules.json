@@ -19,6 +19,18 @@
           "coverage_required": true,
           "build_required": true,
           "build_tags": []
+        },
+        {
+          "module_directory": ".",
+          "directory": "httpclienttest",
+          "name": "httpclienttest",
+          "import_path": "github.com/faustbrian/go-http-client/v3/httpclienttest",
+          "kind": "test support",
+          "production": false,
+          "executable": true,
+          "coverage_required": false,
+          "build_required": true,
+          "build_tags": []
         }
       ],
       "purpose": "`http-client` is a policy layer for typed outbound HTTP integrations. It is built on `net/http`, preserves standard requests and responses, and is neutral about vendor models and payload codecs.",
@@ -91,7 +103,8 @@
           "github.com/faustbrian/go-http-client/v3"
         ],
         "package_selection": {
-          "github.com/faustbrian/go-http-client/v3": "Use for bounded outbound HTTP transport, request construction, authentication, middleware, response ownership, and explicitly selected HTTP policy."
+          "github.com/faustbrian/go-http-client/v3": "Use for bounded outbound HTTP transport, request construction, authentication, middleware, response ownership, and explicitly selected HTTP policy.",
+          "github.com/faustbrian/go-http-client/v3/httpclienttest": "Use in tests to stub outbound responses by method and path, record requests and fail on requests nothing stubbed."
         },
         "lifecycle_status": "active",
         "maturity": "stable",
