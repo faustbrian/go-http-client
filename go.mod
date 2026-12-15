@@ -10,4 +10,7 @@ require (
 	golang.org/x/oauth2 v0.38.0
 )
 
-require github.com/faustbrian/go-resilience/v2 v2.1.0 // indirect
+require (
+	github.com/faustbrian/go-resilience/v2 v2.1.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
+)

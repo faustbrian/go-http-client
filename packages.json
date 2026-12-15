@@ -13,6 +13,18 @@
       "coverage_required": true,
       "build_required": true,
       "build_tags": []
+    },
+    {
+      "module_directory": ".",
+      "directory": "httpclienttest",
+      "name": "httpclienttest",
+      "import_path": "github.com/faustbrian/go-http-client/v3/httpclienttest",
+      "kind": "test support",
+      "production": false,
+      "executable": true,
+      "coverage_required": false,
+      "build_required": true,
+      "build_tags": []
     }
   ]
 }

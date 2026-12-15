@@ -24,6 +24,6 @@ Specification-backed modules MUST NOT diverge from their declared standards.
 Ambiguities require [documented decisions](docs/specification-decisions.md)
 and stable tests. API replacement follows [`DEPRECATION.md`](DEPRECATION.md).
 
-The module has no public subpackages or separately released adapters. Its sole
-public package is `httpclient`; the current API areas and ownership boundaries
-are listed in the [API reference](docs/api-reference.md).
+The module has no separately released adapters. Its public packages are
+`httpclient` and the `httpclienttest` test helper; the current API areas and
+ownership boundaries are listed in the [API reference](docs/api-reference.md).

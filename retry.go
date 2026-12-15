@@ -122,6 +122,21 @@ type resolvedRetryOptions struct {
 	clock  RetryClock
 }
 
+// NewDefaultRetryMiddleware returns NewRetryMiddleware registered as "retry"
+// with three attempts, the default backoff and elapsed bounds, and the
+// package retry policy. That policy repeats only replayable GET, HEAD,
+// OPTIONS, TRACE, PUT and DELETE requests after a transport failure or a
+// 408, 425, 429, 500, 502, 503 or 504 response. POST and PATCH are repeated
+// only when idempotency middleware applied a key to the operation, so a POST
+// without one is sent exactly once.
+func NewDefaultRetryMiddleware() (Middleware, error) {
+	return NewRetryMiddleware(RetryOptions{
+		Name:                       "retry",
+		MaximumAttempts:            3,
+		RetryUnsafeWithIdempotency: true,
+	})
+}
+
 // NewRetryMiddleware creates operation-scoped transport middleware. The
 // middleware retries only replayable requests accepted by endpoint policy.
 func NewRetryMiddleware(options RetryOptions) (Middleware, error) {
