@@ -154,7 +154,7 @@ func reservedJSONDefaultHeader(name string) bool {
 // cancellation stop during backoff, the error joins that stop with an
 // *HTTPStatusError for the final status, so errors.As finds either. That
 // synthesized error has no Header, RequestID or Excerpt, and Retryable is
-// false as for an unretried response. Other middleware errors pass through. A 2xx body must be one JSON document within
+// false as ClassifyResponse reports it here. Other middleware errors pass through. A 2xx body must be one JSON document within
 // Config.MaximumJSONBodyBytes; an empty body, another media type or trailing
 // data fails, while 204, 205 and 1xx responses return the zero value. The
 // response body is always closed.
