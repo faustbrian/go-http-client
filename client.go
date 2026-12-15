@@ -131,9 +131,8 @@ type Config struct {
 	// framing owns are rejected; register authentication or idempotency
 	// middleware for those, and idempotency middleware refuses a key under a
 	// custom header name that came from here. Its names are removed from every
-	// attempt, including a followed redirect, whose origin (scheme, host and
-	// port, compared case-insensitively without a trailing dot or default
-	// port) differs from BaseURL. Do never reads it.
+	// attempt, including a followed redirect, whose origin differs from
+	// BaseURL; see GetJSON for how origins compare. Do never reads it.
 	Header http.Header
 	// MaximumJSONBodyBytes bounds response bytes GetJSON and PostJSON decode;
 	// zero selects 8 MiB and the maximum is 1 GiB.

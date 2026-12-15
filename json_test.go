@@ -408,13 +408,16 @@ func TestJSONDefaultHeadersStayOnBaseOriginAcrossRedirects(t *testing.T) {
 		host     string
 		kept     bool
 	}{
-		"same origin":    {location: "/v1/landing", host: "api.example.test", kept: true},
-		"default port":   {location: "https://api.example.test:443/v1/landing", host: "api.example.test:443", kept: true},
-		"uppercase host": {location: "https://API.EXAMPLE.TEST/v1/landing", host: "API.EXAMPLE.TEST", kept: true},
-		"trailing dot":   {location: "https://api.example.test./v1/landing", host: "api.example.test.", kept: true},
-		"other host":     {location: "https://evil.example.test/v1/landing", host: "evil.example.test"},
-		"https to http":  {location: "http://api.example.test/v1/landing", host: "api.example.test"},
-		"other port":     {location: "https://api.example.test:8443/v1/landing", host: "api.example.test:8443"},
+		"same origin":      {location: "/v1/landing", host: "api.example.test", kept: true},
+		"default port":     {location: "https://api.example.test:443/v1/landing", host: "api.example.test:443", kept: true},
+		"uppercase host":   {location: "https://API.EXAMPLE.TEST/v1/landing", host: "API.EXAMPLE.TEST", kept: true},
+		"trailing dot":     {location: "https://api.example.test./v1/landing", host: "api.example.test."},
+		"dotted capital I": {location: "https://ap%C4%B0.example.test/v1/landing", host: "apİ.example.test"},
+		"sharp s":          {location: "https://api.example.te%E1%BA%9E/v1/landing", host: "api.example.teẞ"},
+		"other sharp s":    {location: "https://api.example.te%C3%9F/v1/landing", host: "api.example.teß"},
+		"other host":       {location: "https://evil.example.test/v1/landing", host: "evil.example.test"},
+		"https to http":    {location: "http://api.example.test/v1/landing", host: "api.example.test"},
+		"other port":       {location: "https://api.example.test:8443/v1/landing", host: "api.example.test:8443"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

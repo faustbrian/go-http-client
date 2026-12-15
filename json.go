@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	retry "github.com/faustbrian/go-retry/v3"
+	"golang.org/x/net/idna"
 )
 
 const jsonMediaType = "application/json"
@@ -66,7 +67,11 @@ func newJSONDefaults(config Config) (jsonDefaults, error) {
 
 	defaults := jsonDefaults{baseURL: config.BaseURL, header: header, maximumBodyBytes: maximumBodyBytes}
 	if len(header) > 0 && base != nil {
-		guard, err := newJSONOriginGuard(comparisonOrigin(base), header)
+		baseOrigin, ok := comparisonOrigin(base)
+		if !ok {
+			return jsonDefaults{}, fmt.Errorf("%w: base URL host cannot be converted to ASCII", ErrInvalidConfig)
+		}
+		guard, err := newJSONOriginGuard(baseOrigin, header)
 		if err != nil {
 			return jsonDefaults{}, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 		}
@@ -92,7 +97,11 @@ func newJSONOriginGuard(baseOrigin string, header http.Header) (Middleware, erro
 		Layer:    MiddlewareOneShot,
 		Priority: math.MaxInt,
 	}, func(request *http.Request, next Next) (*http.Response, error) {
-		if request.URL == nil || comparisonOrigin(request.URL) != baseOrigin {
+		origin, ok := "", false
+		if request.URL != nil {
+			origin, ok = comparisonOrigin(request.URL)
+		}
+		if !ok || origin != baseOrigin {
 			for _, name := range names {
 				request.Header.Del(name)
 			}
@@ -103,11 +112,24 @@ func newJSONOriginGuard(baseOrigin string, header http.Header) (Middleware, erro
 }
 
 // comparisonOrigin canonicalizes scheme, host and port only to compare two
-// origins: it lowercases, drops a trailing dot and a default port, and does
-// not validate the host, so any host net/http accepts still works.
-func comparisonOrigin(target *url.URL) string {
-	scheme := strings.ToLower(target.Scheme)
-	host := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
+// origins. It converts the host the way net/http does before dialing: an
+// ASCII host is lowercased in ASCII only, so hosts outside DNS label rules
+// such as billing_api still work, and a non-ASCII host is converted with
+// idna.Lookup. A default port is dropped; a trailing dot is kept, because a
+// name with and without one can resolve differently. ok is false when the
+// host cannot be converted, and the caller then treats the origin as foreign.
+func comparisonOrigin(target *url.URL) (origin string, ok bool) {
+	scheme := asciiLower(target.Scheme)
+	host := target.Hostname()
+	if isASCII(host) {
+		host = asciiLower(host)
+	} else {
+		converted, err := idna.Lookup.ToASCII(host)
+		if err != nil {
+			return "", false
+		}
+		host = asciiLower(converted)
+	}
 	if strings.Contains(host, ":") {
 		host = "[" + host + "]"
 	}
@@ -119,7 +141,28 @@ func comparisonOrigin(target *url.URL) string {
 		host += ":" + port
 	}
 
-	return scheme + "://" + host
+	return scheme + "://" + host, true
+}
+
+func isASCII(value string) bool {
+	for index := 0; index < len(value); index++ {
+		if value[index] >= 0x80 {
+			return false
+		}
+	}
+
+	return true
+}
+
+// asciiLower lowercases only A-Z; strings.ToLower would fold non-ASCII
+// letters into names net/http dials differently.
+func asciiLower(value string) string {
+	return strings.Map(func(character rune) rune {
+		if character >= 'A' && character <= 'Z' {
+			return character + ('a' - 'A')
+		}
+		return character
+	}, value)
 }
 
 // jsonDefaultHeaderNamesKey carries the Config.Header names of a JSON helper
@@ -163,8 +206,10 @@ func reservedJSONDefaultHeader(name string) bool {
 // References with a scheme, authority or fragment fail with ErrInvalidURL.
 // The Config.Header names are removed from every physical attempt whose
 // origin differs from Config.BaseURL, including a followed redirect to
-// another host or port or from https to http. Origins compare scheme, host
-// and port case-insensitively, ignoring a trailing dot and a default port.
+// another host or port or from https to http. Origins compare scheme, the
+// host as net/http dials it (ASCII-lowercased, or IDNA-converted when it is
+// not ASCII; a trailing dot makes a different origin) and the port with a
+// default port dropped; a host that cannot be converted counts as foreign.
 func GetJSON[T any](ctx context.Context, client *Client, reference string) (T, error) {
 	return doJSON[T](ctx, client, http.MethodGet, reference, nil)
 }
