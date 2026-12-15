@@ -408,16 +408,16 @@ func TestJSONDefaultHeadersStayOnBaseOriginAcrossRedirects(t *testing.T) {
 		host     string
 		kept     bool
 	}{
-		"same origin":      {location: "/v1/landing", host: "api.example.test", kept: true},
-		"default port":     {location: "https://api.example.test:443/v1/landing", host: "api.example.test:443", kept: true},
-		"uppercase host":   {location: "https://API.EXAMPLE.TEST/v1/landing", host: "API.EXAMPLE.TEST", kept: true},
-		"trailing dot":     {location: "https://api.example.test./v1/landing", host: "api.example.test."},
-		"dotted capital I": {location: "https://ap%C4%B0.example.test/v1/landing", host: "apİ.example.test"},
-		"sharp s":          {location: "https://api.example.te%E1%BA%9E/v1/landing", host: "api.example.teẞ"},
-		"other sharp s":    {location: "https://api.example.te%C3%9F/v1/landing", host: "api.example.teß"},
+		"same origin":      {location: "/v1/landing", host: "ship.example.test", kept: true},
+		"default port":     {location: "https://ship.example.test:443/v1/landing", host: "ship.example.test:443", kept: true},
+		"uppercase host":   {location: "https://SHIP.EXAMPLE.TEST/v1/landing", host: "SHIP.EXAMPLE.TEST", kept: true},
+		"trailing dot":     {location: "https://ship.example.test./v1/landing", host: "ship.example.test."},
+		"dotted capital I": {location: "https://sh%C4%B0p.example.test/v1/landing", host: "shİp.example.test"},
+		"sharp s":          {location: "https://ship.example.te%E1%BA%9E/v1/landing", host: "ship.example.teẞ"},
+		"other sharp s":    {location: "https://ship.example.te%C3%9F/v1/landing", host: "ship.example.teß"},
 		"other host":       {location: "https://evil.example.test/v1/landing", host: "evil.example.test"},
-		"https to http":    {location: "http://api.example.test/v1/landing", host: "api.example.test"},
-		"other port":       {location: "https://api.example.test:8443/v1/landing", host: "api.example.test:8443"},
+		"https to http":    {location: "http://ship.example.test/v1/landing", host: "ship.example.test"},
+		"other port":       {location: "https://ship.example.test:8443/v1/landing", host: "ship.example.test:8443"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -428,7 +428,10 @@ func TestJSONDefaultHeadersStayOnBaseOriginAcrossRedirects(t *testing.T) {
 				Header: http.Header{"Location": {test.location}},
 			})
 			fake.Respond(http.MethodGet, "/v1/landing", httpclienttest.JSON(http.StatusOK, `{"id":1}`))
-			client := newJSONClient(t, fake, httpclient.Config{Header: http.Header{"X-Api-Key-Hint": {"tenant-secret"}}})
+			client := newJSONClient(t, fake, httpclient.Config{
+				BaseURL: "https://ship.example.test/v1/",
+				Header:  http.Header{"X-Tenant-Hint": {"tenant-fixture"}},
+			})
 
 			if _, err := httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets/1"); err != nil {
 				t.Fatalf("GetJSON() error = %v", err)
@@ -437,14 +440,14 @@ func TestJSONDefaultHeadersStayOnBaseOriginAcrossRedirects(t *testing.T) {
 			if len(requests) != 2 {
 				t.Fatalf("sent %d requests, want the original and the redirect", len(requests))
 			}
-			if requests[0].Header.Get("X-Api-Key-Hint") != "tenant-secret" {
+			if requests[0].Header.Get("X-Tenant-Hint") != "tenant-fixture" {
 				t.Fatal("default header missing on the base origin")
 			}
 			redirected := requests[1]
 			if redirected.URL.Host != test.host {
 				t.Fatalf("redirect host = %q, want %q", redirected.URL.Host, test.host)
 			}
-			if got := redirected.Header.Get("X-Api-Key-Hint"); (got != "") != test.kept {
+			if got := redirected.Header.Get("X-Tenant-Hint"); (got != "") != test.kept {
 				t.Fatalf("redirect header = %q, want kept=%t", got, test.kept)
 			}
 			if redirected.Header.Get("Accept") != "application/json" {
