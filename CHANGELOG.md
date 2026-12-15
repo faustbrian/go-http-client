@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-15
+
 ### Added
 
 - Add `GetJSON` and `PostJSON`, which build a request from the new
@@ -551,3 +553,5 @@ alignment is outside that frozen range.
 [2.1.0]: https://github.com/faustbrian/go-http-client/compare/v2.0.4...v2.1.0
 
 [3.0.0]: https://github.com/faustbrian/go-http-client/compare/v2.1.0...v3.0.0
+
+[3.1.0]: https://github.com/faustbrian/go-http-client/compare/v3.0.0...v3.1.0
