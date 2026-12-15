@@ -8,6 +8,9 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strings"
+
+	retry "github.com/faustbrian/go-retry/v3"
 )
 
 const jsonMediaType = "application/json"
@@ -28,18 +31,16 @@ type jsonDefaults struct {
 const jsonOriginGuardName = "json-default-header-origin"
 
 func newJSONDefaults(config Config) (jsonDefaults, error) {
-	var baseOrigin string
+	var base *url.URL
 	if config.BaseURL != "" {
 		if _, err := NewRequestSpec(config.BaseURL, ""); err != nil {
 			return jsonDefaults{}, fmt.Errorf("%w: base URL: %w", ErrInvalidConfig, err)
 		}
-		base, err := url.Parse(config.BaseURL)
-		if err != nil || base.RawQuery != "" || base.ForceQuery {
+		parsed, err := url.Parse(config.BaseURL)
+		if err != nil || parsed.RawQuery != "" || parsed.ForceQuery {
 			return jsonDefaults{}, fmt.Errorf("%w: base URL must not contain a query", ErrInvalidConfig)
 		}
-		if baseOrigin, err = canonicalOrigin(base); err != nil {
-			return jsonDefaults{}, fmt.Errorf("%w: base URL: %w", ErrInvalidConfig, err)
-		}
+		base = parsed
 	}
 	if config.MaximumJSONBodyBytes < 0 || config.MaximumJSONBodyBytes > maximumDecodeBytes {
 		return jsonDefaults{}, fmt.Errorf("%w: maximum JSON body bytes must be within [0,%d]", ErrInvalidConfig, maximumDecodeBytes)
@@ -64,8 +65,8 @@ func newJSONDefaults(config Config) (jsonDefaults, error) {
 	}
 
 	defaults := jsonDefaults{baseURL: config.BaseURL, header: header, maximumBodyBytes: maximumBodyBytes}
-	if len(header) > 0 && baseOrigin != "" {
-		guard, err := newJSONOriginGuard(baseOrigin, header)
+	if len(header) > 0 && base != nil {
+		guard, err := newJSONOriginGuard(comparisonOrigin(base), header)
 		if err != nil {
 			return jsonDefaults{}, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 		}
@@ -91,8 +92,7 @@ func newJSONOriginGuard(baseOrigin string, header http.Header) (Middleware, erro
 		Layer:    MiddlewareOneShot,
 		Priority: math.MaxInt,
 	}, func(request *http.Request, next Next) (*http.Response, error) {
-		origin, err := requestOrigin(request)
-		if err != nil || origin != baseOrigin {
+		if request.URL == nil || comparisonOrigin(request.URL) != baseOrigin {
 			for _, name := range names {
 				request.Header.Del(name)
 			}
@@ -100,6 +100,38 @@ func newJSONOriginGuard(baseOrigin string, header http.Header) (Middleware, erro
 
 		return next(request)
 	})
+}
+
+// comparisonOrigin canonicalizes scheme, host and port only to compare two
+// origins: it lowercases, drops a trailing dot and a default port, and does
+// not validate the host, so any host net/http accepts still works.
+func comparisonOrigin(target *url.URL) string {
+	scheme := strings.ToLower(target.Scheme)
+	host := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	port := target.Port()
+	if scheme == "http" && port == "80" || scheme == "https" && port == "443" {
+		port = ""
+	}
+	if port != "" {
+		host += ":" + port
+	}
+
+	return scheme + "://" + host
+}
+
+// jsonDefaultHeaderNamesKey carries the Config.Header names of a JSON helper
+// operation, so idempotency middleware can refuse a key that came from a
+// client-wide default rather than the operation.
+type jsonDefaultHeaderNamesKey struct{}
+
+func jsonDefaultHeaderName(ctx context.Context, name string) bool {
+	header, _ := ctx.Value(jsonDefaultHeaderNamesKey{}).(http.Header)
+	_, found := header[name]
+
+	return found
 }
 
 // reservedJSONDefaultHeader rejects credentials, which belong to
@@ -117,11 +149,12 @@ func reservedJSONDefaultHeader(name string) bool {
 
 // GetJSON sends GET for reference, resolved against Config.BaseURL, through
 // the client pipeline. A non-2xx status returns *HTTPStatusError after a
-// bounded drain. When retry middleware stops on a status, such as a go-retry
-// ExhaustedError after the last attempt, the error joins that stop with an
-// *HTTPStatusError for the final status, so errors.As finds either; that
-// synthesized error has no headers or excerpt. Other middleware errors pass
-// through. A 2xx body must be one JSON document within
+// bounded drain. When retry middleware stops after a rejected response, such
+// as a go-retry ExhaustedError after the last attempt or a budget or
+// cancellation stop during backoff, the error joins that stop with an
+// *HTTPStatusError for the final status, so errors.As finds either. That
+// synthesized error has no Header, RequestID or Excerpt, and Retryable is
+// false as for an unretried response. Other middleware errors pass through. A 2xx body must be one JSON document within
 // Config.MaximumJSONBodyBytes; an empty body, another media type or trailing
 // data fails, while 204, 205 and 1xx responses return the zero value. The
 // response body is always closed.
@@ -138,8 +171,9 @@ func GetJSON[T any](ctx context.Context, client *Client, reference string) (T, e
 // application/json POST, then handles the response like GetJSON. The encoded
 // body is replayable, but the default retry policy repeats POST only when
 // idempotency middleware applied a key; see NewDefaultRetryMiddleware.
-// A 201 or 202 response with an empty body fails as an empty JSON document;
-// call Do for endpoints that answer without one. The caller bounds the size
+// A 201 or 202 response with an empty body usually fails with
+// *UnexpectedContentTypeError, because it carries no Content-Type; call Do
+// for endpoints that answer without a body. The caller bounds the size
 // of body.
 func PostJSON[T any](ctx context.Context, client *Client, reference string, body any) (T, error) {
 	encoded, err := json.Marshal(body)
@@ -161,16 +195,14 @@ func doJSON[T any](ctx context.Context, client *Client, method string, reference
 	if client == nil {
 		return zero, fmt.Errorf("%w: client is nil", ErrInvalidConfig)
 	}
+	if len(client.json.header) > 0 && ctx != nil {
+		ctx = context.WithValue(ctx, jsonDefaultHeaderNamesKey{}, client.json.header)
+	}
 	request, err := client.json.request(ctx, method, reference, body)
 	if err != nil {
 		return zero, err
 	}
-	var response *http.Response
-	if client.json.originGuard != nil {
-		response, err = client.DoWithMiddleware(request, *client.json.originGuard)
-	} else {
-		response, err = client.Do(request)
-	}
+	response, err := client.do(request, client.jsonPipeline)
 	if err != nil {
 		return zero, withFinalStatus(err)
 	}
@@ -208,22 +240,41 @@ func (defaults jsonDefaults) request(ctx context.Context, method string, referen
 	return spec.Build(ctx, method)
 }
 
-// withFinalStatus joins an *HTTPStatusError to a retry stop that carries the
-// final response status but no status error of its own, so callers can match
-// a rejected status the same way with or without retry middleware.
+// withFinalStatus joins an *HTTPStatusError to a retry stop whose final
+// attempt was a rejected response but which carries no status error of its
+// own, so callers can match a rejected status the same way with or without
+// retry middleware. The status comes from the stop itself or, for elapsed
+// budget and cancellation stops, from the last retry history entry.
 func withFinalStatus(err error) error {
 	var statusErr *HTTPStatusError
 	if errors.As(err, &statusErr) {
 		return err
 	}
-	var status interface{ StatusCode() int }
-	if !errors.As(err, &status) {
-		return err
-	}
-	code := status.StatusCode()
-	if code < 100 || code > 999 {
+	code, ok := retryStopStatus(err)
+	if !ok || code < 100 || code > 999 {
 		return err
 	}
 
-	return errors.Join(err, &HTTPStatusError{StatusCode: code, Retryable: true})
+	// Retryable matches ClassifyResponse with the helpers' StatusOptions,
+	// which configure no retry classifier.
+	return errors.Join(err, &HTTPStatusError{StatusCode: code})
+}
+
+type statusCoder interface{ StatusCode() int }
+
+func retryStopStatus(err error) (int, bool) {
+	var status statusCoder
+	if errors.As(err, &status) {
+		return status.StatusCode(), true
+	}
+	var stop interface{ Result() retry.Result }
+	if !errors.As(err, &stop) {
+		return 0, false
+	}
+	history := stop.Result().History
+	if len(history) == 0 || !errors.As(history[len(history)-1].Err, &status) {
+		return 0, false
+	}
+
+	return status.StatusCode(), true
 }

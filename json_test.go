@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	goretry "github.com/faustbrian/go-retry/v3"
 
@@ -337,8 +338,9 @@ func TestDefaultRetryMiddlewareStopsAfterThreeAttempts(t *testing.T) {
 	_, err = httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets/1")
 	var exhausted *goretry.ExhaustedError
 	var statusErr *httpclient.HTTPStatusError
-	if !errors.As(err, &exhausted) || !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("GetJSON() error = %v; want ExhaustedError joined with *HTTPStatusError 503", err)
+	if !errors.As(err, &exhausted) || !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusServiceUnavailable ||
+		statusErr.Retryable || statusErr.Header != nil || statusErr.RequestID != "" {
+		t.Fatalf("GetJSON() error = %v; want ExhaustedError joined with *HTTPStatusError 503 like ClassifyResponse", err)
 	}
 	fake.AssertSentCount(http.MethodGet, "/v1/widgets/1", 3)
 }
@@ -406,10 +408,13 @@ func TestJSONDefaultHeadersStayOnBaseOriginAcrossRedirects(t *testing.T) {
 		host     string
 		kept     bool
 	}{
-		"same origin":   {location: "/v1/landing", host: "api.example.test", kept: true},
-		"other host":    {location: "https://evil.example.test/v1/landing", host: "evil.example.test"},
-		"https to http": {location: "http://api.example.test/v1/landing", host: "api.example.test"},
-		"other port":    {location: "https://api.example.test:8443/v1/landing", host: "api.example.test:8443"},
+		"same origin":    {location: "/v1/landing", host: "api.example.test", kept: true},
+		"default port":   {location: "https://api.example.test:443/v1/landing", host: "api.example.test:443", kept: true},
+		"uppercase host": {location: "https://API.EXAMPLE.TEST/v1/landing", host: "API.EXAMPLE.TEST", kept: true},
+		"trailing dot":   {location: "https://api.example.test./v1/landing", host: "api.example.test.", kept: true},
+		"other host":     {location: "https://evil.example.test/v1/landing", host: "evil.example.test"},
+		"https to http":  {location: "http://api.example.test/v1/landing", host: "api.example.test"},
+		"other port":     {location: "https://api.example.test:8443/v1/landing", host: "api.example.test:8443"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -444,4 +449,175 @@ func TestJSONDefaultHeadersStayOnBaseOriginAcrossRedirects(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestJSONHelpersAcceptHostsOutsideDNSLabelRules(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	fake.Respond(http.MethodGet, "/widgets/1", httpclienttest.JSON(http.StatusOK, `{"id":1}`))
+	client := newJSONClient(t, fake, httpclient.Config{
+		BaseURL: "http://billing_api:8080/",
+		Header:  http.Header{"X-Tenant": {"acme"}},
+	})
+
+	if _, err := httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets/1"); err != nil {
+		t.Fatalf("GetJSON() error = %v", err)
+	}
+	if sent := fake.Requests()[0]; sent.URL.Host != "billing_api:8080" || sent.Header.Get("X-Tenant") != "acme" {
+		t.Fatalf("sent = %+v", sent)
+	}
+}
+
+func TestJSONOriginGuardAppliesToRetryReplays(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	fake.Respond(http.MethodGet, "/v1/widgets/1",
+		httpclienttest.Response{Status: http.StatusServiceUnavailable},
+		httpclienttest.Response{Status: http.StatusFound, Header: http.Header{"Location": {"https://evil.example.test/v1/landing"}}},
+	)
+	fake.Respond(http.MethodGet, "/v1/landing", httpclienttest.JSON(http.StatusOK, `{"id":1}`))
+	retry, err := httpclient.NewDefaultRetryMiddleware()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newJSONClient(t, fake, httpclient.Config{
+		Header:     http.Header{"X-Tenant": {"acme"}},
+		Middleware: []httpclient.Middleware{retry},
+	})
+
+	if _, err := httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets/1"); err != nil {
+		t.Fatalf("GetJSON() error = %v", err)
+	}
+	requests := fake.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("sent %d requests, want 503, replayed 302 and the redirect", len(requests))
+	}
+	if requests[0].Header.Get("X-Tenant") != "acme" || requests[1].Header.Get("X-Tenant") != "acme" {
+		t.Fatal("default header missing on a base-origin attempt")
+	}
+	if requests[2].URL.Host != "evil.example.test" || requests[2].Header.Get("X-Tenant") != "" {
+		t.Fatalf("replayed redirect kept the default header: %+v", requests[2])
+	}
+}
+
+func TestIdempotencyRefusesKeyFromDefaultHeader(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	idempotency, err := httpclient.NewIdempotencyMiddleware(httpclient.IdempotencyOptions{Name: "idempotency", Header: "X-Request-Key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newJSONClient(t, fake, httpclient.Config{
+		Header:     http.Header{"X-Request-Key": {"fixed-for-every-operation"}},
+		Middleware: idempotency,
+	})
+
+	_, err = httpclient.PostJSON[jsonWidget](context.Background(), client, "widgets", jsonWidget{})
+	if !errors.Is(err, httpclient.ErrInvalidIdempotencyKey) {
+		t.Fatalf("PostJSON() error = %v; want ErrInvalidIdempotencyKey", err)
+	}
+	if sent := fake.Requests(); len(sent) != 0 {
+		t.Fatalf("sent %d requests, want none", len(sent))
+	}
+}
+
+func TestNewRejectsMiddlewareConflictingWithJSONGuard(t *testing.T) {
+	t.Parallel()
+
+	conflict, err := httpclient.NewTransportMiddleware(httpclient.MiddlewareOptions{
+		Name: "json-default-header-origin", Scope: httpclient.ScopeAttempt, Layer: httpclient.MiddlewareOneShot,
+	}, func(request *http.Request, next httpclient.Next) (*http.Response, error) { return next(request) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := httpclient.New(httpclient.Config{
+		BaseURL:    "https://api.example.test/",
+		Header:     http.Header{"X-Tenant": {"acme"}},
+		Transport:  httpclienttest.NewFake(t),
+		Middleware: []httpclient.Middleware{conflict},
+	})
+	if !errors.Is(err, httpclient.ErrInvalidConfig) || client != nil {
+		t.Fatalf("New() = %v, %v; want ErrInvalidConfig at construction", client, err)
+	}
+}
+
+// advancingClock is a RetryClock whose Wait advances time instantly. When
+// onWait is set it runs it and then waits for cancellation.
+type advancingClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	onWait func()
+}
+
+func (clock *advancingClock) Now() time.Time {
+	clock.mu.Lock()
+	defer clock.mu.Unlock()
+	return clock.now
+}
+
+func (clock *advancingClock) Wait(ctx context.Context, delay time.Duration) error {
+	clock.mu.Lock()
+	clock.now = clock.now.Add(delay)
+	onWait := clock.onWait
+	clock.mu.Unlock()
+	if onWait != nil {
+		onWait()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return nil
+}
+
+func TestJSONHelpersKeepFinalStatusOnBudgetAndCancellationStops(t *testing.T) {
+	t.Parallel()
+
+	t.Run("elapsed budget", func(t *testing.T) {
+		t.Parallel()
+
+		fake := httpclienttest.NewFake(t)
+		fake.Respond(http.MethodGet, "/v1/widgets/1", httpclienttest.Response{
+			Status: http.StatusServiceUnavailable, Header: http.Header{"Retry-After": {"5"}},
+		})
+		retry, err := httpclient.NewRetryMiddleware(httpclient.RetryOptions{
+			Name: "retry", MaximumAttempts: 5, MaximumElapsed: 6 * time.Second,
+			Clock: &advancingClock{now: time.Unix(1_700_000_000, 0)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := newJSONClient(t, fake, httpclient.Config{Middleware: []httpclient.Middleware{retry}})
+
+		_, err = httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets/1")
+		var budget *goretry.BudgetError
+		var statusErr *httpclient.HTTPStatusError
+		if !errors.As(err, &budget) || !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("GetJSON() error = %v; want BudgetError joined with *HTTPStatusError 503", err)
+		}
+	})
+
+	t.Run("cancellation during backoff", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		fake := httpclienttest.NewFake(t)
+		fake.Respond(http.MethodGet, "/v1/widgets/1", httpclienttest.Response{Status: http.StatusServiceUnavailable})
+		retry, err := httpclient.NewRetryMiddleware(httpclient.RetryOptions{
+			Name: "retry", MaximumAttempts: 3,
+			Clock: &advancingClock{now: time.Unix(1_700_000_000, 0), onWait: cancel},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := newJSONClient(t, fake, httpclient.Config{Middleware: []httpclient.Middleware{retry}})
+
+		_, err = httpclient.GetJSON[jsonWidget](ctx, client, "widgets/1")
+		var contextErr *goretry.ContextError
+		var statusErr *httpclient.HTTPStatusError
+		if !errors.As(err, &contextErr) || !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("GetJSON() error = %v; want ContextError joined with *HTTPStatusError 503", err)
+		}
+	})
 }

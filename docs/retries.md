@@ -35,8 +35,11 @@ retry, err := httpclient.NewDefaultRetryMiddleware()
 
 `Do` returns the go-retry terminal error described below when the preset stops
 on a retryable status. `GetJSON` and `PostJSON` join that error with an
-`*HTTPStatusError` for the final status, so `errors.As` finds either one; the
-joined status error carries no headers or excerpt.
+`*HTTPStatusError` for the final status, so `errors.As` finds either one. This
+also holds for elapsed-budget and cancellation stops during backoff, whose
+status comes from the last history entry. The joined status error carries no
+headers, request ID or excerpt, and its `Retryable` is false, as
+`ClassifyResponse` reports without a retry classifier.
 
 Provider contracts with a non-exponential schedule can set `Delays` instead:
 

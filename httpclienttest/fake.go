@@ -201,7 +201,8 @@ func (fake *Fake) Requests() []Request {
 }
 
 // AssertSent fails the test unless at least one recorded request matches
-// method and pathGlob under the Respond matching rules.
+// method and pathGlob under the Respond matching rules; "*" in pathGlob never
+// crosses "/", so "/v1/*" does not match "/v1/widgets/42".
 func (fake *Fake) AssertSent(method string, pathGlob string) {
 	fake.t.Helper()
 	if count, ok := fake.count(method, pathGlob); ok && count == 0 {
@@ -210,7 +211,8 @@ func (fake *Fake) AssertSent(method string, pathGlob string) {
 }
 
 // AssertNotSent fails the test if any recorded request matches method and
-// pathGlob.
+// pathGlob. "*" in pathGlob never crosses "/", so "*" alone matches no
+// absolute path; check len(Requests()) to assert that nothing was sent.
 func (fake *Fake) AssertNotSent(method string, pathGlob string) {
 	fake.t.Helper()
 	if count, ok := fake.count(method, pathGlob); ok && count != 0 {
@@ -219,7 +221,7 @@ func (fake *Fake) AssertNotSent(method string, pathGlob string) {
 }
 
 // AssertSentCount fails the test unless exactly want recorded requests match
-// method and pathGlob.
+// method and pathGlob, where "*" never crosses "/".
 func (fake *Fake) AssertSentCount(method string, pathGlob string, want int) {
 	fake.t.Helper()
 	if count, ok := fake.count(method, pathGlob); ok && count != want {

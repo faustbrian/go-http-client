@@ -129,9 +129,11 @@ type Config struct {
 	// every other request layer, for client-wide values only. Authorization,
 	// Proxy-Authorization, Cookie, Idempotency-Key and fields the request
 	// framing owns are rejected; register authentication or idempotency
-	// middleware for those. Its names are removed from every attempt,
-	// including a followed redirect, whose origin differs from BaseURL. Do
-	// never reads it.
+	// middleware for those, and idempotency middleware refuses a key under a
+	// custom header name that came from here. Its names are removed from every
+	// attempt, including a followed redirect, whose origin (scheme, host and
+	// port, compared case-insensitively without a trailing dot or default
+	// port) differs from BaseURL. Do never reads it.
 	Header http.Header
 	// MaximumJSONBodyBytes bounds response bytes GetJSON and PostJSON decode;
 	// zero selects 8 MiB and the maximum is 1 GiB.
@@ -150,6 +152,7 @@ type Client struct {
 	profile        PolicyProfileID
 	policy         PolicyOverrides
 	json           jsonDefaults
+	jsonPipeline   Pipeline
 
 	context context.Context
 	cancel  context.CancelFunc
@@ -255,6 +258,18 @@ func New(config Config) (*Client, error) {
 		return nil, errors.Join(fmt.Errorf("%w: %w", ErrInvalidConfig, err), closeErr)
 	}
 
+	jsonPipeline := pipeline
+	if jsonDefaults.originGuard != nil {
+		if jsonPipeline, err = pipeline.With(*jsonDefaults.originGuard); err != nil {
+			var closeErr error
+			if session != nil {
+				closeErr = session.closeJar()
+			}
+
+			return nil, errors.Join(fmt.Errorf("%w: %w", ErrInvalidConfig, err), closeErr)
+		}
+	}
+
 	timeout := resolvedPolicy.Values().OperationTimeout
 
 	transport := config.Transport
@@ -307,6 +322,7 @@ func New(config Config) (*Client, error) {
 		profile:        resolvedPolicy.Profile(),
 		policy:         clientPolicy,
 		json:           jsonDefaults,
+		jsonPipeline:   jsonPipeline,
 		context:        lifecycleContext,
 		cancel:         cancel,
 		bodies:         make(map[*managedBody]struct{}),
