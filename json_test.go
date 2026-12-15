@@ -212,7 +212,9 @@ func TestPostJSONRejectsUnencodableBodyBeforeSending(t *testing.T) {
 	if !errors.Is(err, httpclient.ErrInvalidBody) {
 		t.Fatalf("PostJSON() error = %v; want ErrInvalidBody", err)
 	}
-	fake.AssertNotSent("*", "*")
+	if sent := fake.Requests(); len(sent) != 0 {
+		t.Fatalf("sent %d requests, want none", len(sent))
+	}
 }
 
 func TestJSONHelpersRejectReferencesThatLeaveTheBase(t *testing.T) {
@@ -233,7 +235,9 @@ func TestJSONHelpersRejectReferencesThatLeaveTheBase(t *testing.T) {
 			t.Fatalf("PostJSON(%q) error = %v; want ErrInvalidURL", reference, err)
 		}
 	}
-	fake.AssertNotSent("*", "*")
+	if sent := fake.Requests(); len(sent) != 0 {
+		t.Fatalf("sent %d requests, want none", len(sent))
+	}
 }
 
 func TestJSONHelpersRequireBaseURLAndClient(t *testing.T) {
@@ -274,6 +278,9 @@ func TestNewValidatesJSONConfig(t *testing.T) {
 		"header without value":  {Header: http.Header{"X-Empty": nil}},
 		"header with newline":   {Header: http.Header{"X-Split": {"a\r\nb"}}},
 		"duplicate header name": {Header: http.Header{"X-Tenant": {"a"}, "x-tenant": {"b"}}},
+		"idempotency key":       {Header: http.Header{"Idempotency-Key": {"fixed"}}},
+		"base with query":       {BaseURL: "https://api.example.test/v1?tenant=secret"},
+		"base with empty query": {BaseURL: "https://api.example.test/v1?"},
 	} {
 		client, err := httpclient.New(config)
 		if !errors.Is(err, httpclient.ErrInvalidConfig) || client != nil {
@@ -329,9 +336,9 @@ func TestDefaultRetryMiddlewareStopsAfterThreeAttempts(t *testing.T) {
 
 	_, err = httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets/1")
 	var exhausted *goretry.ExhaustedError
-	var status interface{ StatusCode() int }
-	if !errors.As(err, &exhausted) || !errors.As(err, &status) || status.StatusCode() != http.StatusServiceUnavailable {
-		t.Fatalf("GetJSON() error = %v; want ExhaustedError carrying status 503", err)
+	var statusErr *httpclient.HTTPStatusError
+	if !errors.As(err, &exhausted) || !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("GetJSON() error = %v; want ExhaustedError joined with *HTTPStatusError 503", err)
 	}
 	fake.AssertSentCount(http.MethodGet, "/v1/widgets/1", 3)
 }
@@ -388,5 +395,53 @@ func TestDefaultRetryMiddlewareRetriesPostWithIdempotencyKey(t *testing.T) {
 	if key := first.Header.Get("Idempotency-Key"); key == "" || key != second.Header.Get("Idempotency-Key") ||
 		string(first.Body) != string(second.Body) {
 		t.Fatalf("retry changed the key or body: %+v / %+v", first, second)
+	}
+}
+
+func TestJSONDefaultHeadersStayOnBaseOriginAcrossRedirects(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		location string
+		host     string
+		kept     bool
+	}{
+		"same origin":   {location: "/v1/landing", host: "api.example.test", kept: true},
+		"other host":    {location: "https://evil.example.test/v1/landing", host: "evil.example.test"},
+		"https to http": {location: "http://api.example.test/v1/landing", host: "api.example.test"},
+		"other port":    {location: "https://api.example.test:8443/v1/landing", host: "api.example.test:8443"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fake := httpclienttest.NewFake(t)
+			fake.Respond(http.MethodGet, "/v1/widgets/1", httpclienttest.Response{
+				Status: http.StatusFound,
+				Header: http.Header{"Location": {test.location}},
+			})
+			fake.Respond(http.MethodGet, "/v1/landing", httpclienttest.JSON(http.StatusOK, `{"id":1}`))
+			client := newJSONClient(t, fake, httpclient.Config{Header: http.Header{"X-Api-Key-Hint": {"tenant-secret"}}})
+
+			if _, err := httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets/1"); err != nil {
+				t.Fatalf("GetJSON() error = %v", err)
+			}
+			requests := fake.Requests()
+			if len(requests) != 2 {
+				t.Fatalf("sent %d requests, want the original and the redirect", len(requests))
+			}
+			if requests[0].Header.Get("X-Api-Key-Hint") != "tenant-secret" {
+				t.Fatal("default header missing on the base origin")
+			}
+			redirected := requests[1]
+			if redirected.URL.Host != test.host {
+				t.Fatalf("redirect host = %q, want %q", redirected.URL.Host, test.host)
+			}
+			if got := redirected.Header.Get("X-Api-Key-Hint"); (got != "") != test.kept {
+				t.Fatalf("redirect header = %q, want kept=%t", got, test.kept)
+			}
+			if redirected.Header.Get("Accept") != "application/json" {
+				t.Fatalf("redirect lost the Accept header: %v", redirected.Header)
+			}
+		})
 	}
 }

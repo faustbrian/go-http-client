@@ -12,8 +12,10 @@ when a script leaves interactions unused.
 `httpclienttest.Fake` is an `http.RoundTripper` for unit tests that do not need
 a sanitized fixture. Inject it through `Config.Transport`; it keeps no global
 state. `Respond` registers responses by method, or `*` for any method, and a
-`path.Match` glob on the URL path. Stubs are tried in registration order, a
-response list is served in order and its last response repeats.
+`path.Match` glob on the decoded URL path, so `*` never crosses a `/` and a
+literal `*`, `?`, `[` or `\` in a path needs a `\` escape. Stubs are tried in
+registration order, a response list is served in order and its last response
+repeats.
 
 A request that no stub matches fails the test through the `TB` passed to
 `NewFake` and returns `ErrUnexpectedRequest`; the failure names the method and
@@ -22,19 +24,28 @@ path, never the query, headers or body. `AssertSent`, `AssertNotSent` and
 their bodies, bounded by `MaximumRecordedBodyBytes`.
 
 ```go
-fake := httpclienttest.NewFake(t)
-fake.Respond(http.MethodGet, "/v1/widgets/*", httpclienttest.JSON(http.StatusOK, `{"id":42}`))
-client, err := httpclient.New(httpclient.Config{
-	BaseURL:   "https://api.example.test/v1/",
-	Transport: fake,
-})
-if err != nil {
-	t.Fatal(err)
+type Widget struct {
+	ID int `json:"id"`
 }
-defer client.Close()
 
-widget, err := httpclient.GetJSON[Widget](ctx, client, "widgets/42")
-fake.AssertSentCount(http.MethodGet, "/v1/widgets/42", 1)
+func TestGetWidget(t *testing.T) {
+	fake := httpclienttest.NewFake(t)
+	fake.Respond(http.MethodGet, "/v1/widgets/*", httpclienttest.JSON(http.StatusOK, `{"id":42}`))
+	client, err := httpclient.New(httpclient.Config{
+		BaseURL:   "https://api.example.test/v1/",
+		Transport: fake,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	widget, err := httpclient.GetJSON[Widget](t.Context(), client, "widgets/42")
+	if err != nil || widget.ID != 42 {
+		t.Fatalf("GetJSON() = %+v, %v", widget, err)
+	}
+	fake.AssertSentCount(http.MethodGet, "/v1/widgets/42", 1)
+}
 ```
 
 Recorded requests keep headers verbatim, including credentials, so keep a

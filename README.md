@@ -48,8 +48,9 @@ go get github.com/faustbrian/go-http-client/v3@v3.0.0
 ## Quick start
 
 `GetJSON` and `PostJSON` resolve a reference against `Config.BaseURL`, send
-`Config.Header`, return `*httpclient.HTTPStatusError` for a non-2xx status and
-decode one JSON document capped at 8 MiB by default:
+`Config.Header`, return `*httpclient.HTTPStatusError` for a non-2xx status,
+also when retry middleware gave up on one, and decode one JSON document capped
+at 8 MiB by default:
 
 ```go
 widget, err := httpclient.GetJSON[Widget](ctx, client, "widgets/42")
@@ -71,8 +72,12 @@ if err != nil {
 defer client.Close()
 ```
 
-`NewDefaultRetryMiddleware` adds three attempts for safe methods; it repeats
-`POST` only when idempotency middleware applied a key. In tests, inject an
+`Config.Header` holds client-wide values only: credentials, cookies and
+`Idempotency-Key` are rejected, and its names are removed from any attempt,
+including a redirect, that leaves the `BaseURL` origin.
+
+`NewDefaultRetryMiddleware` adds three attempts for idempotent methods; it
+repeats `POST` only when idempotency middleware applied a key. In tests, inject an
 `httpclienttest.Fake` through `Config.Transport` to stub responses and assert
 requests; see [testing helpers](docs/testing-fixtures.md#stub-responses-with-a-fake).
 

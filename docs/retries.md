@@ -33,6 +33,11 @@ middleware applied a key, so a `POST` without one is sent exactly once.
 retry, err := httpclient.NewDefaultRetryMiddleware()
 ```
 
+`Do` returns the go-retry terminal error described below when the preset stops
+on a retryable status. `GetJSON` and `PostJSON` join that error with an
+`*HTTPStatusError` for the final status, so `errors.As` finds either one; the
+joined status error carries no headers or excerpt.
+
 Provider contracts with a non-exponential schedule can set `Delays` instead:
 
 ```go

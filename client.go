@@ -121,14 +121,17 @@ type Config struct {
 	// Telemetry enables operation and physical-attempt observation and header
 	// propagation without installing a mandatory exporter or logger.
 	Telemetry *TelemetryOptions
-	// BaseURL is the absolute HTTP(S) URL, without user information or a
-	// fragment, that GetJSON and PostJSON resolve their relative references
+	// BaseURL is the absolute HTTP(S) URL, without user information, a query or
+	// a fragment, that GetJSON and PostJSON resolve their relative references
 	// against. Empty makes those helpers fail; Do never reads it.
 	BaseURL string
 	// Header is copied and sent by GetJSON and PostJSON at LayerClient, below
-	// every other request layer. Authorization, Proxy-Authorization, Cookie and
-	// fields the request framing owns are rejected; register authentication
-	// middleware for credentials. Do never reads it.
+	// every other request layer, for client-wide values only. Authorization,
+	// Proxy-Authorization, Cookie, Idempotency-Key and fields the request
+	// framing owns are rejected; register authentication or idempotency
+	// middleware for those. Its names are removed from every attempt,
+	// including a followed redirect, whose origin differs from BaseURL. Do
+	// never reads it.
 	Header http.Header
 	// MaximumJSONBodyBytes bounds response bytes GetJSON and PostJSON decode;
 	// zero selects 8 MiB and the maximum is 1 GiB.

@@ -86,8 +86,9 @@ func NewFake(t TB) *Fake {
 }
 
 // Respond registers responses for requests whose method equals method, or any
-// method when method is "*", and whose URL path matches pathGlob under
-// path.Match. Stubs are tried in registration order. Matching requests receive
+// method when method is "*", and whose decoded URL path matches pathGlob under
+// path.Match: "*" never crosses "/", and a literal *, ?, [ or \ needs a
+// backslash escape. Stubs are tried in registration order. Matching requests receive
 // responses in order and the last one repeats once the others are used. An
 // invalid glob or an empty response list fails the test and registers nothing.
 func (fake *Fake) Respond(method string, pathGlob string, responses ...Response) {

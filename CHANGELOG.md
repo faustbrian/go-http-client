@@ -12,8 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add `GetJSON` and `PostJSON`, which build a request from the new
   `Config.BaseURL` and `Config.Header`, run it through the client pipeline,
   return `*HTTPStatusError` for a non-2xx status and decode one JSON document
-  bounded by the new `Config.MaximumJSONBodyBytes` (8 MiB by default). `Do`
-  ignores the new fields.
+  bounded by the new `Config.MaximumJSONBodyBytes` (8 MiB by default). When
+  retry middleware stops on a status, the go-retry error is joined with an
+  `*HTTPStatusError` for the final status. `Config.Header` rejects
+  credentials, cookies and `Idempotency-Key`, and its names are removed from
+  any attempt, including a followed redirect, whose origin differs from
+  `Config.BaseURL`. `Do` ignores the new fields.
 - Add `NewDefaultRetryMiddleware`, a three-attempt retry preset that repeats
   `POST` and `PATCH` only when idempotency middleware applied a key.
 - Add the `httpclienttest` package with `Fake`, a stub `http.RoundTripper`
