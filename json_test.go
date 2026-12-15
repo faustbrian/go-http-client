@@ -1,0 +1,392 @@
+package httpclient_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+
+	goretry "github.com/faustbrian/go-retry/v3"
+
+	httpclient "github.com/faustbrian/go-http-client/v3"
+	"github.com/faustbrian/go-http-client/v3/httpclienttest"
+)
+
+type jsonWidget struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+// failureRecorder is an httpclienttest.TB that captures failures so a test
+// can assert that the Fake reported one.
+type failureRecorder struct {
+	mu       sync.Mutex
+	failures []string
+}
+
+func (*failureRecorder) Helper() {}
+
+func (recorder *failureRecorder) Errorf(format string, args ...any) {
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	recorder.failures = append(recorder.failures, fmt.Sprintf(format, args...))
+}
+
+func (recorder *failureRecorder) messages() []string {
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	return append([]string(nil), recorder.failures...)
+}
+
+func newJSONClient(t *testing.T, fake *httpclienttest.Fake, config httpclient.Config) *httpclient.Client {
+	t.Helper()
+	config.Transport = fake
+	if config.BaseURL == "" {
+		config.BaseURL = "https://api.example.test/v1/"
+	}
+	client, err := httpclient.New(config)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	return client
+}
+
+func TestGetJSONDecodesStubbedResponseWithDefaultHeaders(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	fake.Respond(http.MethodGet, "/v1/widgets/42", httpclienttest.JSON(http.StatusOK, `{"id":42,"name":"bolt"}`))
+	client := newJSONClient(t, fake, httpclient.Config{Header: http.Header{"x-tenant": {"acme"}}})
+
+	widget, err := httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets/42")
+	if err != nil {
+		t.Fatalf("GetJSON() error = %v", err)
+	}
+	if widget != (jsonWidget{ID: 42, Name: "bolt"}) {
+		t.Fatalf("widget = %+v", widget)
+	}
+	requests := fake.Requests()
+	if len(requests) != 1 {
+		t.Fatalf("sent %d requests", len(requests))
+	}
+	sent := requests[0]
+	if sent.Method != http.MethodGet || sent.URL.String() != "https://api.example.test/v1/widgets/42" ||
+		sent.Header.Get("Accept") != "application/json" || sent.Header.Get("X-Tenant") != "acme" || len(sent.Body) != 0 {
+		t.Fatalf("sent = %+v", sent)
+	}
+}
+
+func TestGetJSONLetsDefaultHeaderReplaceAccept(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	fake.Respond(http.MethodGet, "/v1/widgets", httpclienttest.Response{
+		Header: http.Header{"Content-Type": {"application/vnd.api+json"}},
+		Body:   []byte(`[]`),
+	})
+	client := newJSONClient(t, fake, httpclient.Config{Header: http.Header{"Accept": {"application/vnd.api+json"}}})
+
+	widgets, err := httpclient.GetJSON[[]jsonWidget](context.Background(), client, "widgets")
+	if err != nil || len(widgets) != 0 {
+		t.Fatalf("GetJSON() = %+v, %v", widgets, err)
+	}
+	if accept := fake.Requests()[0].Header.Values("Accept"); len(accept) != 1 || accept[0] != "application/vnd.api+json" {
+		t.Fatalf("Accept = %q", accept)
+	}
+}
+
+func TestGetJSONCopiesConfigHeader(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	fake.Respond(http.MethodGet, "/v1/widgets/1", httpclienttest.JSON(http.StatusOK, `{"id":1}`))
+	header := http.Header{"X-Tenant": {"acme"}}
+	client := newJSONClient(t, fake, httpclient.Config{Header: header})
+	header.Set("X-Tenant", "changed")
+
+	if _, err := httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets/1"); err != nil {
+		t.Fatal(err)
+	}
+	if tenant := fake.Requests()[0].Header.Get("X-Tenant"); tenant != "acme" {
+		t.Fatalf("X-Tenant = %q, want the value at New", tenant)
+	}
+}
+
+func TestGetJSONReturnsTypedStatusError(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	fake.Respond(http.MethodGet, "/v1/widgets/404", httpclienttest.JSON(http.StatusNotFound, `{"error":"missing"}`))
+	client := newJSONClient(t, fake, httpclient.Config{})
+
+	widget, err := httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets/404")
+	var statusErr *httpclient.HTTPStatusError
+	if !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusNotFound || widget != (jsonWidget{}) {
+		t.Fatalf("GetJSON() = %+v, %v; want *HTTPStatusError 404", widget, err)
+	}
+}
+
+func TestGetJSONEnforcesBodyCap(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	fake.Respond(http.MethodGet, "/v1/widgets/1", httpclienttest.JSON(http.StatusOK, `{"id":1,"name":"0123456789"}`))
+	client := newJSONClient(t, fake, httpclient.Config{MaximumJSONBodyBytes: 16})
+
+	_, err := httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets/1")
+	var limitErr *httpclient.ResponseLimitError
+	if !errors.As(err, &limitErr) || limitErr.Limit != 16 {
+		t.Fatalf("GetJSON() error = %v; want *ResponseLimitError with limit 16", err)
+	}
+}
+
+func TestGetJSONHandlesNonJSONAndEmptyBodies(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	fake.Respond(http.MethodGet, "/v1/text", httpclienttest.Response{Header: http.Header{"Content-Type": {"text/plain"}}, Body: []byte(`{}`)})
+	fake.Respond(http.MethodGet, "/v1/empty", httpclienttest.Response{Header: http.Header{"Content-Type": {"application/json"}}})
+	fake.Respond(http.MethodGet, "/v1/no-content", httpclienttest.Response{Status: http.StatusNoContent})
+	client := newJSONClient(t, fake, httpclient.Config{})
+
+	var mediaErr *httpclient.UnexpectedContentTypeError
+	if _, err := httpclient.GetJSON[jsonWidget](context.Background(), client, "text"); !errors.As(err, &mediaErr) {
+		t.Fatalf("text/plain error = %v; want *UnexpectedContentTypeError", err)
+	}
+	if _, err := httpclient.GetJSON[jsonWidget](context.Background(), client, "empty"); err == nil {
+		t.Fatal("empty 200 body decoded without error")
+	}
+	if widget, err := httpclient.GetJSON[jsonWidget](context.Background(), client, "no-content"); err != nil || widget != (jsonWidget{}) {
+		t.Fatalf("204 = %+v, %v; want the zero value", widget, err)
+	}
+}
+
+func TestGetJSONFakeFailsWhenNothingIsStubbed(t *testing.T) {
+	t.Parallel()
+
+	failures := &failureRecorder{}
+	fake := httpclienttest.NewFake(failures)
+	fake.Respond(http.MethodGet, "/v1/widgets/1", httpclienttest.JSON(http.StatusOK, `{"id":1}`))
+	client := newJSONClient(t, fake, httpclient.Config{})
+
+	_, err := httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets/2")
+	if !errors.Is(err, httpclienttest.ErrUnexpectedRequest) {
+		t.Fatalf("GetJSON() error = %v; want ErrUnexpectedRequest", err)
+	}
+	if got := failures.messages(); len(got) != 1 || got[0] != "httpclienttest: unexpected request GET /v1/widgets/2" {
+		t.Fatalf("Fake failures = %q; want one unexpected-request failure", got)
+	}
+}
+
+func TestPostJSONSendsEncodedBodyAndDecodesResponse(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	fake.Respond(http.MethodPost, "/v1/widgets", httpclienttest.JSON(http.StatusCreated, `{"id":7,"name":"nut"}`))
+	client := newJSONClient(t, fake, httpclient.Config{})
+
+	created, err := httpclient.PostJSON[jsonWidget](context.Background(), client, "widgets", jsonWidget{Name: "nut"})
+	if err != nil || created != (jsonWidget{ID: 7, Name: "nut"}) {
+		t.Fatalf("PostJSON() = %+v, %v", created, err)
+	}
+	sent := fake.Requests()[0]
+	if sent.Header.Get("Content-Type") != "application/json" || sent.Header.Get("Accept") != "application/json" ||
+		string(sent.Body) != `{"id":0,"name":"nut"}` {
+		t.Fatalf("sent = %+v body %s", sent, sent.Body)
+	}
+}
+
+func TestPostJSONRejectsUnencodableBodyBeforeSending(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	client := newJSONClient(t, fake, httpclient.Config{})
+
+	_, err := httpclient.PostJSON[jsonWidget](context.Background(), client, "widgets", math.Inf(1))
+	if !errors.Is(err, httpclient.ErrInvalidBody) {
+		t.Fatalf("PostJSON() error = %v; want ErrInvalidBody", err)
+	}
+	fake.AssertNotSent("*", "*")
+}
+
+func TestJSONHelpersRejectReferencesThatLeaveTheBase(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	client := newJSONClient(t, fake, httpclient.Config{Header: http.Header{"X-Api-Version": {"2"}}})
+
+	for _, reference := range []string{
+		"https://evil.example.test/widgets",
+		"//evil.example.test/widgets",
+		"widgets#fragment",
+	} {
+		if _, err := httpclient.GetJSON[jsonWidget](context.Background(), client, reference); !errors.Is(err, httpclient.ErrInvalidURL) {
+			t.Fatalf("GetJSON(%q) error = %v; want ErrInvalidURL", reference, err)
+		}
+		if _, err := httpclient.PostJSON[jsonWidget](context.Background(), client, reference, jsonWidget{}); !errors.Is(err, httpclient.ErrInvalidURL) {
+			t.Fatalf("PostJSON(%q) error = %v; want ErrInvalidURL", reference, err)
+		}
+	}
+	fake.AssertNotSent("*", "*")
+}
+
+func TestJSONHelpersRequireBaseURLAndClient(t *testing.T) {
+	t.Parallel()
+
+	client, err := httpclient.New(httpclient.Config{Transport: httpclienttest.NewFake(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	if _, err := httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets"); !errors.Is(err, httpclient.ErrInvalidConfig) {
+		t.Fatalf("GetJSON() without base URL error = %v; want ErrInvalidConfig", err)
+	}
+	if _, err := httpclient.GetJSON[jsonWidget](context.Background(), nil, "widgets"); !errors.Is(err, httpclient.ErrInvalidConfig) {
+		t.Fatalf("GetJSON(nil client) error = %v; want ErrInvalidConfig", err)
+	}
+	if _, err := httpclient.PostJSON[jsonWidget](context.Background(), nil, "widgets", jsonWidget{}); !errors.Is(err, httpclient.ErrInvalidConfig) {
+		t.Fatalf("PostJSON(nil client) error = %v; want ErrInvalidConfig", err)
+	}
+}
+
+func TestNewValidatesJSONConfig(t *testing.T) {
+	t.Parallel()
+
+	for name, config := range map[string]httpclient.Config{
+		"relative base":         {BaseURL: "/v1"},
+		"non-HTTP base":         {BaseURL: "ftp://api.example.test"},
+		"base with user":        {BaseURL: "https://user@api.example.test"},
+		"base with fragment":    {BaseURL: "https://api.example.test/#top"},
+		"negative body cap":     {MaximumJSONBodyBytes: -1},
+		"body cap above 1 GiB":  {MaximumJSONBodyBytes: 1<<30 + 1},
+		"authorization header":  {Header: http.Header{"Authorization": {"Bearer secret"}}},
+		"lowercase credentials": {Header: http.Header{"proxy-authorization": {"secret"}}},
+		"cookie header":         {Header: http.Header{"Cookie": {"session=1"}}},
+		"content type header":   {Header: http.Header{"Content-Type": {"text/plain"}}},
+		"invalid header name":   {Header: http.Header{"Bad Name": {"x"}}},
+		"header without value":  {Header: http.Header{"X-Empty": nil}},
+		"header with newline":   {Header: http.Header{"X-Split": {"a\r\nb"}}},
+		"duplicate header name": {Header: http.Header{"X-Tenant": {"a"}, "x-tenant": {"b"}}},
+	} {
+		client, err := httpclient.New(config)
+		if !errors.Is(err, httpclient.ErrInvalidConfig) || client != nil {
+			if client != nil {
+				_ = client.Close()
+			}
+			t.Fatalf("%s: New() error = %v; want ErrInvalidConfig", name, err)
+		}
+		if strings.Contains(err.Error(), "secret") {
+			t.Fatalf("%s: error leaks the header value: %v", name, err)
+		}
+	}
+
+	client, err := httpclient.New(httpclient.Config{BaseURL: "https://api.example.test", MaximumJSONBodyBytes: 1 << 30})
+	if err != nil {
+		t.Fatalf("maximum body cap rejected: %v", err)
+	}
+	_ = client.Close()
+}
+
+func TestDefaultRetryMiddlewareRetriesSafeMethods(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	fake.Respond(http.MethodGet, "/v1/widgets/1",
+		httpclienttest.Response{Status: http.StatusServiceUnavailable},
+		httpclienttest.Response{Status: http.StatusServiceUnavailable},
+		httpclienttest.JSON(http.StatusOK, `{"id":1}`),
+	)
+	retry, err := httpclient.NewDefaultRetryMiddleware()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newJSONClient(t, fake, httpclient.Config{Middleware: []httpclient.Middleware{retry}})
+
+	widget, err := httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets/1")
+	if err != nil || widget.ID != 1 {
+		t.Fatalf("GetJSON() = %+v, %v", widget, err)
+	}
+	fake.AssertSentCount(http.MethodGet, "/v1/widgets/1", 3)
+}
+
+func TestDefaultRetryMiddlewareStopsAfterThreeAttempts(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	fake.Respond(http.MethodGet, "/v1/widgets/1", httpclienttest.Response{Status: http.StatusServiceUnavailable})
+	retry, err := httpclient.NewDefaultRetryMiddleware()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newJSONClient(t, fake, httpclient.Config{Middleware: []httpclient.Middleware{retry}})
+
+	_, err = httpclient.GetJSON[jsonWidget](context.Background(), client, "widgets/1")
+	var exhausted *goretry.ExhaustedError
+	var status interface{ StatusCode() int }
+	if !errors.As(err, &exhausted) || !errors.As(err, &status) || status.StatusCode() != http.StatusServiceUnavailable {
+		t.Fatalf("GetJSON() error = %v; want ExhaustedError carrying status 503", err)
+	}
+	fake.AssertSentCount(http.MethodGet, "/v1/widgets/1", 3)
+}
+
+func TestDefaultRetryMiddlewareNeverRetriesPostWithoutIdempotencyKey(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	fake.Respond(http.MethodPost, "/v1/widgets",
+		httpclienttest.Response{Status: http.StatusServiceUnavailable},
+		httpclienttest.JSON(http.StatusCreated, `{"id":7}`),
+	)
+	retry, err := httpclient.NewDefaultRetryMiddleware()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newJSONClient(t, fake, httpclient.Config{Middleware: []httpclient.Middleware{retry}})
+
+	_, err = httpclient.PostJSON[jsonWidget](context.Background(), client, "widgets", jsonWidget{Name: "nut"})
+	var statusErr *httpclient.HTTPStatusError
+	if !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("PostJSON() error = %v; want the first 503 without a retry", err)
+	}
+	fake.AssertSentCount(http.MethodPost, "/v1/widgets", 1)
+}
+
+func TestDefaultRetryMiddlewareRetriesPostWithIdempotencyKey(t *testing.T) {
+	t.Parallel()
+
+	fake := httpclienttest.NewFake(t)
+	fake.Respond(http.MethodPost, "/v1/widgets",
+		httpclienttest.Response{Status: http.StatusServiceUnavailable},
+		httpclienttest.JSON(http.StatusCreated, `{"id":7,"name":"nut"}`),
+	)
+	retry, err := httpclient.NewDefaultRetryMiddleware()
+	if err != nil {
+		t.Fatal(err)
+	}
+	idempotency, err := httpclient.NewIdempotencyMiddleware(httpclient.IdempotencyOptions{Name: "idempotency"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newJSONClient(t, fake, httpclient.Config{Middleware: append([]httpclient.Middleware{retry}, idempotency...)})
+
+	created, err := httpclient.PostJSON[jsonWidget](context.Background(), client, "widgets", jsonWidget{Name: "nut"})
+	if err != nil || created.ID != 7 {
+		t.Fatalf("PostJSON() = %+v, %v", created, err)
+	}
+	requests := fake.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("sent %d requests, want 2", len(requests))
+	}
+	first, second := requests[0], requests[1]
+	if key := first.Header.Get("Idempotency-Key"); key == "" || key != second.Header.Get("Idempotency-Key") ||
+		string(first.Body) != string(second.Body) {
+		t.Fatalf("retry changed the key or body: %+v / %+v", first, second)
+	}
+}

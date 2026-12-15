@@ -14,6 +14,7 @@ Internal packages and non-releasable fixtures are intentionally excluded.
 | Import path | Responsibility |
 | --- | --- |
 | [`github.com/faustbrian/go-http-client/v3`](../auth.go) | Use for bounded outbound HTTP transport, request construction, authentication, middleware, response ownership, and explicitly selected HTTP policy. |
+| [`github.com/faustbrian/go-http-client/v3/httpclienttest`](../httpclienttest/fake.go) | Use in tests to stub responses by method and path, record requests and fail on requests nothing stubbed. |
 
 Choose the next guide in the [documentation index](README.md)
 or return to the [repository entry](../README.md) for installation and ownership.

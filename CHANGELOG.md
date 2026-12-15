@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add `GetJSON` and `PostJSON`, which build a request from the new
+  `Config.BaseURL` and `Config.Header`, run it through the client pipeline,
+  return `*HTTPStatusError` for a non-2xx status and decode one JSON document
+  bounded by the new `Config.MaximumJSONBodyBytes` (8 MiB by default). `Do`
+  ignores the new fields.
+- Add `NewDefaultRetryMiddleware`, a three-attempt retry preset that repeats
+  `POST` and `PATCH` only when idempotency middleware applied a key.
+- Add the `httpclienttest` package with `Fake`, a stub `http.RoundTripper`
+  that answers by method and path glob, serves response sequences, records
+  requests, offers `AssertSent`, `AssertNotSent` and `AssertSentCount`, and
+  fails the test on a request nothing stubbed.
+
 ## [3.0.0] - 2026-10-22
 
 ### Added

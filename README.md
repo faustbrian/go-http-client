@@ -29,7 +29,8 @@ supported Go version is 1.27.0; build with Go 1.27.3 or newer, which fixes
 GO-2026-6809 in `crypto/x509`. Development remains active. See
 [published releases](https://github.com/faustbrian/go-http-client/releases)
 for available versions; earlier majors remain available on their original paths.
-It contains one public package and no independently versioned subpackages.
+It contains the `httpclient` package and the `httpclienttest` test helper
+package, with no independently versioned subpackages.
 
 Construct a `Client` with `New`, share it across goroutines, and call `Close`
 when its package-owned transport resources are no longer needed. Callers own
@@ -45,6 +46,37 @@ go get github.com/faustbrian/go-http-client/v3@v3.0.0
 ```
 
 ## Quick start
+
+`GetJSON` and `PostJSON` resolve a reference against `Config.BaseURL`, send
+`Config.Header`, return `*httpclient.HTTPStatusError` for a non-2xx status and
+decode one JSON document capped at 8 MiB by default:
+
+```go
+widget, err := httpclient.GetJSON[Widget](ctx, client, "widgets/42")
+if err != nil {
+	return err
+}
+```
+
+The client behind it, built once and shared:
+
+```go
+client, err := httpclient.New(httpclient.Config{
+	BaseURL: "https://api.example.com/v1/",
+	Header:  http.Header{"X-Api-Version": {"2026-12-01"}},
+})
+if err != nil {
+	return err
+}
+defer client.Close()
+```
+
+`NewDefaultRetryMiddleware` adds three attempts for safe methods; it repeats
+`POST` only when idempotency middleware applied a key. In tests, inject an
+`httpclienttest.Fake` through `Config.Transport` to stub responses and assert
+requests; see [testing helpers](docs/testing-fixtures.md#stub-responses-with-a-fake).
+
+For a raw request, call `Do` and own the response body:
 
 ```go
 package main
@@ -97,9 +129,10 @@ build owns its URL, headers, query values, and body state.
 
 | Import path | Package | Use |
 | --- | --- | --- |
-| `github.com/faustbrian/go-http-client/v3` | `httpclient` | Client lifecycle, immutable requests and bodies, middleware, authentication, retries and admission policies, caching, pagination, bounded response handling, transfers, egress and TLS policy, telemetry, and test fixtures. |
+| `github.com/faustbrian/go-http-client/v3` | `httpclient` | Client lifecycle, immutable requests and bodies, JSON helpers, middleware, authentication, retries and admission policies, caching, pagination, bounded response handling, transfers, egress and TLS policy, telemetry, and test fixtures. |
+| `github.com/faustbrian/go-http-client/v3/httpclienttest` | `httpclienttest` | `Fake`, a stub `http.RoundTripper` for tests that answers by method and path glob, records requests and fails on unexpected ones. |
 
-There are no public subpackages or adapter modules. Compose these companions
+There are no other subpackages or adapter modules. Compose these companions
 only at their distinct ownership boundaries:
 
 - [HTTP Signature](https://github.com/faustbrian/go-http-signature) signs and

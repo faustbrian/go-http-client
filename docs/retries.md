@@ -24,6 +24,15 @@ must be between 2 and 100. Zero duration fields select the finite defaults in
 the example. The client-wide total timeout and caller deadline remain outer
 bounds.
 
+`NewDefaultRetryMiddleware` is the one-call preset: it registers `retry` with
+three attempts, these default bounds and `RetryUnsafeWithIdempotency`. Under
+the default policy below it repeats `POST` and `PATCH` only when idempotency
+middleware applied a key, so a `POST` without one is sent exactly once.
+
+```go
+retry, err := httpclient.NewDefaultRetryMiddleware()
+```
+
 Provider contracts with a non-exponential schedule can set `Delays` instead:
 
 ```go

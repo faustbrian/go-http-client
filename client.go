@@ -121,6 +121,18 @@ type Config struct {
 	// Telemetry enables operation and physical-attempt observation and header
 	// propagation without installing a mandatory exporter or logger.
 	Telemetry *TelemetryOptions
+	// BaseURL is the absolute HTTP(S) URL, without user information or a
+	// fragment, that GetJSON and PostJSON resolve their relative references
+	// against. Empty makes those helpers fail; Do never reads it.
+	BaseURL string
+	// Header is copied and sent by GetJSON and PostJSON at LayerClient, below
+	// every other request layer. Authorization, Proxy-Authorization, Cookie and
+	// fields the request framing owns are rejected; register authentication
+	// middleware for credentials. Do never reads it.
+	Header http.Header
+	// MaximumJSONBodyBytes bounds response bytes GetJSON and PostJSON decode;
+	// zero selects 8 MiB and the maximum is 1 GiB.
+	MaximumJSONBodyBytes int64
 }
 
 // Client executes standard HTTP requests and owns their operation lifecycle.
@@ -134,6 +146,7 @@ type Client struct {
 	egress         *EgressPolicy
 	profile        PolicyProfileID
 	policy         PolicyOverrides
+	json           jsonDefaults
 
 	context context.Context
 	cancel  context.CancelFunc
@@ -202,6 +215,10 @@ func New(config Config) (*Client, error) {
 	}
 	if config.TLS != nil && config.Transport != nil {
 		return nil, fmt.Errorf("%w: TLS policy requires the standard transport", ErrInvalidConfig)
+	}
+	jsonDefaults, err := newJSONDefaults(config)
+	if err != nil {
+		return nil, err
 	}
 	clientPolicy := clonePolicyOverrides(config.Policy)
 	resolvedPolicy, err := ResolvePolicy(config.Profile, clientPolicy, PolicyOverrides{})
@@ -286,6 +303,7 @@ func New(config Config) (*Client, error) {
 		egress:         config.Egress,
 		profile:        resolvedPolicy.Profile(),
 		policy:         clientPolicy,
+		json:           jsonDefaults,
 		context:        lifecycleContext,
 		cancel:         cancel,
 		bodies:         make(map[*managedBody]struct{}),
