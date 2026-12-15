@@ -154,15 +154,17 @@ func reservedJSONDefaultHeader(name string) bool {
 // cancellation stop during backoff, the error joins that stop with an
 // *HTTPStatusError for the final status, so errors.As finds either. That
 // synthesized error has no Header, RequestID or Excerpt, and Retryable is
-// false as ClassifyResponse reports it here. Other middleware errors pass through. A 2xx body must be one JSON document within
+// false as ClassifyResponse reports it here. Other middleware errors pass
+// through. A 2xx body must be one JSON document within
 // Config.MaximumJSONBodyBytes; an empty body, another media type or trailing
 // data fails, while 204, 205 and 1xx responses return the zero value. The
 // response body is always closed.
 //
 // References with a scheme, authority or fragment fail with ErrInvalidURL.
 // The Config.Header names are removed from every physical attempt whose
-// origin (scheme, host and port) differs from Config.BaseURL, including a
-// followed redirect to another host or from https to http.
+// origin differs from Config.BaseURL, including a followed redirect to
+// another host or port or from https to http. Origins compare scheme, host
+// and port case-insensitively, ignoring a trailing dot and a default port.
 func GetJSON[T any](ctx context.Context, client *Client, reference string) (T, error) {
 	return doJSON[T](ctx, client, http.MethodGet, reference, nil)
 }
