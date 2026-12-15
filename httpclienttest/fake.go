@@ -33,16 +33,21 @@ var (
 // TB is the part of testing.TB a Fake uses to report failures. It must be
 // safe for concurrent use, as *testing.T is.
 type TB interface {
+	// Helper marks the calling function as a test helper.
 	Helper()
+	// Errorf reports a failure and lets the test continue.
 	Errorf(format string, args ...any)
 }
 
 // Response is one stubbed reply. A zero Status selects 200 OK. Header and
 // Body are copied when the stub is registered.
 type Response struct {
+	// Status is the HTTP status code; zero selects 200 OK.
 	Status int
+	// Header is copied into the response; Content-Length is always set.
 	Header http.Header
-	Body   []byte
+	// Body is the complete response body.
+	Body []byte
 }
 
 // JSON returns a Response with status, the application/json content type and
@@ -57,10 +62,14 @@ func JSON(status int, body string) Response {
 
 // Request is one recorded request. Every field is an independent copy.
 type Request struct {
+	// Method is the request method as sent.
 	Method string
-	URL    *url.URL
+	// URL is the full request URL, including its query.
+	URL *url.URL
+	// Header holds the request headers verbatim, including credentials.
 	Header http.Header
-	Body   []byte
+	// Body is the request body, at most MaximumRecordedBodyBytes.
+	Body []byte
 }
 
 // Fake is an http.RoundTripper that answers from registered stubs. Create it
