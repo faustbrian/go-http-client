@@ -276,7 +276,7 @@ func executeRetry(request *http.Request, next Next, options resolvedRetryOptions
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				_ = drainAndCloseRetryResponse(pending)
-				panic(recovered)
+				panic(recovered) //glippy:ignore-line lifecycle/no-process-control -- re-raise the transport's own panic after closing the pending response, so the caller sees the original failure
 			}
 		}()
 		eligible := options.retry.ShouldRetry(RetryAttempt{

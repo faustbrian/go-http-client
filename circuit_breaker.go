@@ -161,7 +161,7 @@ func (defaultCircuitOutcomeClassifier) Classify(
 	failure error,
 ) CircuitOutcome {
 	return defaultCircuitOutcomeClassifier{}.ClassifyContext(
-		context.Background(), response, failure,
+		context.Background(), response, failure, //glippy:ignore-line context/no-background -- Classify is the context-free form of ClassifyContext required by the classifier interface
 	)
 }
 

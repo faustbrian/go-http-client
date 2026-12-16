@@ -153,7 +153,7 @@ type Client struct {
 	json           jsonDefaults
 	jsonPipeline   Pipeline
 
-	context context.Context
+	context context.Context //glippy:ignore-line context/no-stored-context -- the client owns this lifetime context and cancels it on Close
 	cancel  context.CancelFunc
 
 	closeOnce sync.Once
@@ -305,7 +305,7 @@ func New(config Config) (*Client, error) {
 		ownedTransport = true
 	}
 
-	lifecycleContext, cancel := context.WithCancel(context.Background())
+	lifecycleContext, cancel := context.WithCancel(context.Background()) //glippy:ignore-line context/no-background -- the client owns its lifetime and cancels it on Close
 
 	client := &Client{
 		httpClient: &http.Client{
@@ -327,7 +327,7 @@ func New(config Config) (*Client, error) {
 		bodies:         make(map[*managedBody]struct{}),
 	}
 	if config.Session != nil && config.Session.LoadOnStart {
-		ctx, cancelLoad := context.WithTimeout(context.Background(), session.timeout)
+		ctx, cancelLoad := context.WithTimeout(context.Background(), session.timeout) //glippy:ignore-line context/no-background -- construction has no caller context; the session load is bounded by its configured timeout
 		loadErr := client.LoadSession(ctx)
 		cancelLoad()
 		if loadErr != nil {
@@ -486,7 +486,7 @@ func (client *Client) do(request *http.Request, pipeline Pipeline) (*http.Respon
 		}
 		transport := standardClient.Transport
 		if transport == nil {
-			transport = http.DefaultTransport
+			transport = http.DefaultTransport //glippy:ignore-line http/no-default-client -- a caller-supplied http.Client without a transport already uses the default transport; this keeps that behaviour explicit
 		}
 		if client.egress != nil {
 			transport = client.transport
@@ -589,7 +589,7 @@ func (client *Client) Close() error {
 		}
 		if client.session != nil {
 			if client.session.saveOnClose {
-				ctx, cancelSave := context.WithTimeout(context.Background(), client.session.timeout)
+				ctx, cancelSave := context.WithTimeout(context.Background(), client.session.timeout) //glippy:ignore-line context/no-background -- Close takes no context; the session save is bounded by its configured timeout
 				closeErrors = append(closeErrors, client.session.save(ctx))
 				cancelSave()
 			}

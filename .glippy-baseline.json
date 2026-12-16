@@ -170,13 +170,6 @@
       "count": 4
     },
     {
-      "rule_id": "context/no-background",
-      "path": "circuit_breaker.go",
-      "message_key": "nobackground",
-      "source_fingerprint": "7e1af0dce7e8b763c9bec32886efcd894b6c6be7e6b58f4083fe83b7f50c0489",
-      "count": 1
-    },
-    {
       "rule_id": "call-without-context",
       "path": "circuit_breaker_integration_test.go",
       "message_key": "call-without-context",
@@ -300,34 +293,6 @@
       "path": "circuit_breaker_test.go",
       "message_key": "resource-not-closed",
       "source_fingerprint": "f16f537b45f915f8fc245b1e9fc3e723e818964291bb7262ad198ebcd9d15194",
-      "count": 1
-    },
-    {
-      "rule_id": "context/no-background",
-      "path": "client.go",
-      "message_key": "nobackground",
-      "source_fingerprint": "82ea6945a1cefac108152ab94caefc0aab16f2d9bdc15cc036ce9e8dd040d55c",
-      "count": 1
-    },
-    {
-      "rule_id": "context/no-background",
-      "path": "client.go",
-      "message_key": "nobackground",
-      "source_fingerprint": "d051c73981e48b0cb0fd42065956dd0d3fd4899e83f08d12da53cee3f84be32f",
-      "count": 2
-    },
-    {
-      "rule_id": "context/no-stored-context",
-      "path": "client.go",
-      "message_key": "nostoredcontext",
-      "source_fingerprint": "060fd72ffa9fb4e06ba03c5525c365432bf9c755bd1627bb87cd6e30d9bd5600",
-      "count": 1
-    },
-    {
-      "rule_id": "http/no-default-client",
-      "path": "client.go",
-      "message_key": "nodefaulthttp",
-      "source_fingerprint": "4dcc06abc4ce16dfea90ac578eddaa94b9e325ca5428f846df0714a8af4b86f4",
       "count": 1
     },
     {
@@ -1126,13 +1091,6 @@
       "path": "retry.go",
       "message_key": "error-type-assertion",
       "source_fingerprint": "4f6cef47a76794206eb31fabf6e62b2c59ad8b851a3815f44cc1c8470df080d9",
-      "count": 1
-    },
-    {
-      "rule_id": "lifecycle/no-process-control",
-      "path": "retry.go",
-      "message_key": "noprocesscontrol",
-      "source_fingerprint": "fe641006158cb19ff2dc2f8374d92a8054c07fd7352f6d35eb468761b67658b2",
       "count": 1
     },
     {
