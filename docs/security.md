@@ -37,7 +37,7 @@ breakers, transports, and metrics by the identity dimensions required by the
 application. Never use tenant, credential, cursor, raw path, query, or vendor
 message values as metric labels.
 
-`make check` verifies module checksums, runs `govulncheck`, and enforces
+`scripts/check.sh` runs `govulncheck` and gosec. Production code follows
 `GO-SAFETY-1`: no production `unsafe`, cgo, or `go:linkname`. Report suspected
 vulnerabilities privately according to the repository `SECURITY.md`.
 

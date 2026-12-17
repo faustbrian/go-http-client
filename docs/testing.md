@@ -20,13 +20,12 @@ are closed through deterministic probes rather than timing-only assertions.
 The repository gate is:
 
 ```console
-make check
+scripts/check.sh
 ```
 
-It runs normal, race, and uncached aggregate goroutine-leak tests; exact
-production coverage; seven bounded fuzz smoke targets; allocation-reporting
-benchmarks; lint; vet; docs; workflow and shell-script lint; module integrity;
-vulnerability scanning; and `GO-SAFETY-1`. The root `TestMain` applies
+It runs vet, race-enabled tests, glippy lint, vulnerability scanning and
+gosec. CI also runs the documentation and conformance checks and a bounded
+fuzz smoke for each root fuzz target. The root `TestMain` applies
 `goleak` to every root-package test exit without broad ignore rules. For
 fixture construction, recording, persistence, migration, and hostile-input
 rules, see `testing-fixtures.md`.

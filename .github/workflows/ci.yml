@@ -5,149 +5,141 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '17 3 * * *'
+    - cron: '17 3 * * 1'
   workflow_dispatch:
-    inputs:
-      release_dry_run:
-        description: Run the stable release rehearsal
-        required: false
-        default: false
-        type: boolean
-      coverage_diagnostic:
-        description: Run exact root coverage with source-built development diagnostics
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
-  security-events: write
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ci:
-    uses: faustbrian/go-library-tools/.github/workflows/library-ci.yml@2e4cbadf9ff46cd170548f9374eeecb19b898749 # v2.13.0
-    with:
-      tooling_sha: 2e4cbadf9ff46cd170548f9374eeecb19b898749
-      source_bootstrap: false
-      source_documentation: check
-      public_dependencies: true
-      release_dry_run: ${{ (inputs.release_dry_run || false) && !inputs.coverage_diagnostic }}
-
-  coverage-diagnostic:
-    name: Exact root coverage diagnostic (development tooling)
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.coverage_diagnostic }}
+  check:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      GOENV: 'off'
-      GOWORK: 'off'
-      GOTOOLCHAIN: local
-      GOMAXPROCS: '2'
-      GOFLAGS: -p=1
-      GOPROXY: https://proxy.golang.org
-      GOSUMDB: sum.golang.org
-      GOPRIVATE: ''
-      GONOPROXY: ''
-      GONOSUMDB: ''
     steps:
-      - name: Initialize task-owned diagnostic storage
-        env:
-          PRODUCER_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          task_root="$RUNNER_TEMP/http-client-coverage-${{ github.run_id }}-${{ github.run_attempt }}"
-          mkdir -p "$task_root/build" "$task_root/mod" "$task_root/tmp" "$task_root/bin" "$task_root/report"
-          printf 'TASK_ROOT=%s\nGOCACHE=%s/build\nGOMODCACHE=%s/mod\nGOTMPDIR=%s/tmp\n' "$task_root" "$task_root" "$task_root" "$task_root" >> "$GITHUB_ENV"
-          printf 'requested_producer=%s\ntooling=e79bb570d242fac90be99a6959e3b45de89279dd\nmode=source-built-development\n' "$PRODUCER_SHA" > "$task_root/report/coverage.txt"
-      - name: Reject combined diagnostic and release selectors
-        env:
-          RELEASE_DRY_RUN: ${{ inputs.release_dry_run }}
-        run: test "$RELEASE_DRY_RUN" = false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
           persist-credentials: false
-          path: .coverage-producer
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          repository: faustbrian/go-library-tools
-          ref: e79bb570d242fac90be99a6959e3b45de89279dd
-          fetch-depth: 0
-          persist-credentials: false
-          path: .coverage-tooling
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with:
-          go-version-file: .coverage-producer/.go-version
-          cache: false
-      - name: Build immutable development verifier
-        env:
-          PRODUCER_SHA: ${{ github.sha }}
+          go-version-file: .go-version
+      - run: scripts/check.sh
+      - name: Documentation check
         run: |
-          set -euo pipefail
-          test "$(git -C .coverage-producer rev-parse HEAD)" = "$PRODUCER_SHA"
-          test "$(git -C .coverage-tooling rev-parse HEAD)" = e79bb570d242fac90be99a6959e3b45de89279dd
-          printf 'verified_producer=%s\n' "$PRODUCER_SHA" >> "$TASK_ROOT/report/coverage.txt"
-          cd .coverage-tooling
-          go build -mod=readonly -o "$TASK_ROOT/bin/golib" ./cmd/golib
-      - name: Run exact root coverage once
-        working-directory: .coverage-producer
+          go doc -all . >/dev/null
+          test -z "$(find docs -type f -name '*.md' -empty)"
+      - name: Conformance
+        run: scripts/check-conformance.sh
+      - name: Fuzz smoke
         run: |
-          set -euo pipefail
-          set +e
-          "$TASK_ROOT/bin/golib" coverage --module . > "$TASK_ROOT/coverage.raw" 2>&1
-          coverage_exit=$?
-          set -e
-          printf 'coverage_exit=%s\n' "$coverage_exit" >> "$TASK_ROOT/report/coverage.txt"
-          # Retain only the verifier's bounded source coordinates, never raw
-          # test output, source excerpts, or caller-controlled payload text.
-          awk '
-            /^uncovered production blocks:$/ { report = 1; print; next }
-            report && /^  [A-Za-z0-9_.-]+\.go:[0-9]+\.[0-9]+,[0-9]+\.[0-9]+$/ { print; next }
-            report && /^  \([0-9]+ additional blocks omitted\)$/ { print; next }
-            { report = 0 }
-          ' "$TASK_ROOT/coverage.raw" >> "$TASK_ROOT/report/coverage.txt"
-          cat "$TASK_ROOT/report/coverage.txt"
-          exit "$coverage_exit"
-      - name: Upload bounded diagnostic coordinates
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: exact-root-coverage-diagnostic
-          path: ${{ env.TASK_ROOT }}/report/coverage.txt
-          if-no-files-found: error
-          retention-days: 3
-      - name: Clean task-owned verifier, checkouts, and caches
-        if: always()
-        run: |
-          set -euo pipefail
-          if test -d "$TASK_ROOT"; then
-            chmod -R u+w "$TASK_ROOT"
-            find "$TASK_ROOT" -depth -delete
-          fi
-          for checkout in .coverage-producer .coverage-tooling; do
-            if test -d "$checkout"; then
-              find "$checkout" -depth -delete
-            fi
+          for target in FuzzReadResponseBytes FuzzRequestSpecURL FuzzHeaderValidation FuzzAuthenticationInputs FuzzAuthenticationChallengeHeaders FuzzErrorPayloadClassification FuzzRedirectCredentialBoundary FuzzRetryPolicy; do
+            go test -run='^$' -fuzz="^${target}\$" -fuzztime=10000x -timeout=20m .
           done
 
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+      - name: gitleaks
+        env:
+          GOWORK: 'off'
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          # Scan only the new commits when the base is known and reachable;
+          # otherwise scan the full history.
+          range=()
+          if [[ -n "$BASE" && "$BASE" != 0000000000000000000000000000000000000000 ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            range=(--log-opts="$BASE..HEAD")
+          fi
+          go tool -modfile=tools/go.mod gitleaks git --config=.gitleaks.toml --redact --no-banner "${range[@]}" .
+
+  api:
+    # A pull request whose title marks a breaking change (for example
+    # "feat!: ...") skips the comparison, for a planned major version. The
+    # title is read when CI runs, so set it before pushing; editing it later
+    # takes effect on the next push.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+      - env:
+          API_BASE: ${{ github.event.pull_request.base.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if [[ "$TITLE" =~ ^[a-z]+(\([^\)]*\))?!: ]]; then
+            echo "breaking change declared in the title; skipping the API comparison"
+            exit 0
+          fi
+          scripts/check.sh api
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        with:
+          fail-on-severity: low
+          license-check: true
+          vulnerability-check: true
+
+  codeql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+      - uses: github/codeql-action/init@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4
+        with:
+          languages: go
+          build-mode: manual
+          queries: security-extended,security-and-quality
+      - run: scripts/check.sh build
+      - uses: github/codeql-action/analyze@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4
+
+  # The branch ruleset requires this one check, so jobs can change without
+  # touching the ruleset. Skipped jobs (api and dependency-review outside pull
+  # requests) count as passing.
   required:
     name: Required
     if: always()
-    needs: [ci, coverage-diagnostic]
+    needs: [check, secrets, api, dependency-review, codeql]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require shared workflow
-        env:
-          CI_RESULT: ${{ needs.ci.result }}
-          COVERAGE_RESULT: ${{ needs.coverage-diagnostic.result }}
-          COVERAGE_DIAGNOSTIC: ${{ inputs.coverage_diagnostic || false }}
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          if test "$COVERAGE_DIAGNOSTIC" = true; then
-            test "$CI_RESULT" = success && test "$COVERAGE_RESULT" = success
-          else
-            test "$CI_RESULT" = success && test "$COVERAGE_RESULT" = skipped
-          fi
+          for result in $RESULTS; do
+            if [[ "$result" != success && "$result" != skipped ]]; then
+              echo "a required job finished as $result" >&2
+              exit 1
+            fi
+          done

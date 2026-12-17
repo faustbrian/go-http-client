@@ -17,7 +17,7 @@ stack; framing and protocol-version transport are delegated to Go's `net/http`.
 Run the focused map and evidence check with:
 
 ```console
-make conformance
+scripts/check-conformance.sh
 ```
 
 For an update, download the exact manifest URL, verify provenance, calculate

@@ -15,7 +15,7 @@ caller-provided readers and writers for large transfers.
 Run the maintained hot-path benchmarks with allocation reporting:
 
 ```console
-make check
+go test -run '^$' -bench . -benchmem ./...
 ```
 
 They cover direct, instrumented, authenticated, and actually retried requests;
