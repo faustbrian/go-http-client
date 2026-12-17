@@ -1,7 +1,7 @@
 # Releasing
 
 1. Confirm `CHANGELOG.md` describes every implementation since the prior tag.
-2. Run `go mod tidy -diff`, `git diff --check`, and `make check` from a clean
+2. Run `go mod tidy -diff`, `git diff --check`, and `scripts/check.sh` from a clean
    supported checkout.
 3. Review exported API, default, error, header, retry, redirect, fixture schema,
    and telemetry-label compatibility against `docs/compatibility.md`.

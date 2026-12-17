@@ -124,10 +124,9 @@ certificate verification, ignored error, or reduced assertion.
 
 ## Maintained evidence
 
-`make check` is the release gate and runs format, vet, lint, unit/integration
-tests, race detection, an uncached aggregate leak pass, 100% production-line
-coverage, all seven fuzz smoke targets, the full allocation benchmark matrix,
-docs and workflow checks, module integrity, `govulncheck`, and `GO-SAFETY-1`.
+`scripts/check.sh` and CI are the release gate: vet, race-enabled
+unit/integration tests, glippy lint, `govulncheck`, gosec, the documentation
+and conformance checks, and a fuzz smoke for every root fuzz target.
 
 Real-network coverage includes HTTP/1.1, HTTP/2, TLS verification and pinning,
 connection reuse, proxy routing, cancellation, retries, and redirects.
@@ -153,7 +152,7 @@ threshold.
 | Pagination, request pools, cache states, scopes, profiles, and bounded concurrency | `pagination*_test.go`, `pool_test.go`, `cache_test.go`, `scope_test.go`, and `profile_test.go` under normal and race execution plus maintained throughput/state benchmarks |
 | HTTP/1.1, HTTP/2, TLS, proxy, egress, DNS rebinding, connection reuse, and shutdown | `transport_integration_test.go`, `tls_policy_test.go`, `egress*_test.go`, `client_test.go`, and `lifecycle_leak_test.go` using controlled servers and dialers |
 | Telemetry, trace/baggage isolation, fixtures, migration, corruption, and large replay/record | `observability_test.go`, `fixture_replay_test.go`, `fixture_record_test.go`, `fixture_persistence_test.go`, hostile fixture cases, and large-fixture benchmarks |
-| Coverage, race, leaks, fuzz, examples, workflows, dependencies, and vulnerabilities | `make check`, root `goleak` `TestMain`, executable output examples, `actionlint`, `shellcheck`, `go mod verify`, and `govulncheck` |
+| Coverage, race, leaks, fuzz, examples, workflows, dependencies, and vulnerabilities | `scripts/check.sh`, root `goleak` `TestMain`, executable output examples, fuzz smoke, and `govulncheck` |
 
 ## Residual risks
 
