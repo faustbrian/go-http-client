@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Preserve a response read failure returned alongside the first excess
+  byte. Callers can still detect the limit and now also inspect the read
+  failure without exposing its text in the returned error.
+
 ### Changed
 
 - Run CI with this repository's own `scripts/check.sh` and standard tools

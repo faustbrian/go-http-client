@@ -378,7 +378,13 @@ func readBoundedResponse(reader *boundedResponseReader, buffer []byte) (int, err
 		var probe [1]byte
 		count, err := reader.reader.Read(probe[:])
 		if count > 0 {
-			return 0, &ResponseLimitError{Limit: reader.limit}
+			limit := &ResponseLimitError{Limit: reader.limit}
+			// A Reader can deliver the excess byte and a failure together.
+			// EOF only marks the end of the oversized payload.
+			if err != nil && err != io.EOF {
+				return 0, errors.Join(limit, &ResponseDecodeError{Cause: err})
+			}
+			return 0, limit
 		}
 		return 0, reader.validateLength(err)
 	}
