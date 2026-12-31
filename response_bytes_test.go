@@ -191,6 +191,35 @@ func TestReadResponseBytesRetainsAdmittedBodyOwnership(t *testing.T) {
 	}
 }
 
+func TestReadResponseBytesRetainsProbeFailure(t *testing.T) {
+	t.Parallel()
+	failure := errors.New("private-probe-cause")
+	for _, terminal := range []error{io.EOF, failure} {
+		t.Run(terminal.Error(), func(t *testing.T) {
+			var closed atomic.Int64
+			probe := rawReadFunc(func(buffer []byte) (int, error) {
+				buffer[0] = 'y'
+				return 1, terminal
+			})
+			body := &responseTestBody{
+				Reader: io.MultiReader(strings.NewReader("x"), probe),
+				closed: &closed,
+			}
+			got, err := ReadResponseBytes(&http.Response{Body: body}, ReadOptions{MaximumBodyBytes: 1})
+			var limit *ResponseLimitError
+			if got != nil || !errors.As(err, &limit) || limit.Limit != 1 || closed.Load() != 1 {
+				t.Fatalf("overflow: bytes=%d error=%v closes=%d", len(got), err, closed.Load())
+			}
+			if errors.Is(err, failure) != (terminal == failure) || errors.Is(err, io.EOF) {
+				t.Fatalf("wrong probe cause: %v", err)
+			}
+			if strings.Contains(err.Error(), failure.Error()) {
+				t.Fatal("probe revealed private read error")
+			}
+		})
+	}
+}
+
 type rawReadFunc func([]byte) (int, error)
 
 func (read rawReadFunc) Read(buffer []byte) (int, error) { return read(buffer) }
