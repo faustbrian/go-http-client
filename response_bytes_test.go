@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 )
 
 func TestReadResponseBytesPreservesRawPayloadAndCloses(t *testing.T) {
@@ -217,6 +219,56 @@ func TestReadResponseBytesRetainsProbeFailure(t *testing.T) {
 				t.Fatal("probe revealed private read error")
 			}
 		})
+	}
+}
+
+func TestReadBoundedBodyBorrowsTheSource(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name     string
+		payload  string
+		limit    int64
+		wantRead int64
+		wantErr  error
+	}{
+		{"empty", "", 4, 0, nil},
+		{"binary", "\x00\xff", 2, 2, nil},
+		{"huge ceiling on a small reply", "x", math.MaxInt64, 1, nil},
+		{"invalid negative", "x", -1, 0, ErrInvalidResponsePolicy},
+		{"no implicit default", "x", 0, 0, ErrInvalidResponsePolicy},
+		{"one excess byte", "abcd", 2, 3, ErrResponseBodyLimit},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var closed atomic.Int64
+			source := strings.NewReader(test.payload)
+			body := &responseTestBody{Reader: source, closed: &closed}
+			defer func() { _ = body.Close() }()
+			data, n, err := ReadBoundedBody(body, test.limit)
+			if !errors.Is(err, test.wantErr) || n != test.wantRead || n != int64(len(test.payload)-source.Len()) || closed.Load() != 0 {
+				t.Fatalf("read=%d remaining=%d closes=%d error=%v", n, source.Len(), closed.Load(), err)
+			}
+			if err != nil && data != nil || err == nil && string(data) != test.payload {
+				t.Fatalf("unexpected returned length %d", len(data))
+			}
+		})
+	}
+}
+
+func TestReadBoundedBodyReportsConsumedBytesOnFailure(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("private-provider-read")
+	for _, size := range []int{1, 2, 3} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			reader := iotest.DataErrReader(io.MultiReader(strings.NewReader(strings.Repeat("x", size)), iotest.ErrReader(cause)))
+			data, n, err := ReadBoundedBody(reader, 2)
+			if data != nil || n != int64(size) || !errors.Is(err, cause) || errors.Is(err, ErrResponseBodyLimit) != (size > 2) || strings.Contains(err.Error(), cause.Error()) {
+				t.Fatalf("bytes=%d read=%d error=%v", len(data), n, err)
+			}
+		})
+	}
+	var absent *bytes.Reader
+	if data, n, err := ReadBoundedBody(absent, 1); data != nil || n != 0 || !errors.Is(err, ErrInvalidResponsePolicy) {
+		t.Fatalf("nil source: bytes=%d read=%d error=%v", len(data), n, err)
 	}
 }
 

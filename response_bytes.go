@@ -35,12 +35,34 @@ func ReadResponseBytes(response *http.Response, options ReadOptions) (body []byt
 	if err != nil {
 		return nil, err
 	}
+	body, _, err = ReadBoundedBody(source, maximum)
+	return body, err
+}
+
+// ReadBoundedBody reads from a borrowed response stream without closing or
+// draining it. The caller owns cleanup and must bound the underlying request
+// lifetime. The reader and the positive byte limit must come from the caller;
+// unlike ReadResponseBytes there is no default or policy ceiling. Choose a
+// trusted limit that fits the memory budget, including buffer growth.
+//
+// Consumed counts bytes read from source, including at most one excess byte.
+// Overflow matches ErrResponseBodyLimit. A simultaneous non-EOF read failure
+// remains inspectable via errors.Is and errors.As. On failure no partial bytes
+// are returned. Error text omits the underlying cause, which can be sensitive.
+func ReadBoundedBody(source io.Reader, maximum int64) (body []byte, consumed int64, err error) {
+	if nilLike(source) || maximum <= 0 {
+		return nil, 0, ErrInvalidResponsePolicy
+	}
 	reader := &boundedResponseReader{
 		reader: source, remaining: maximum, limit: maximum, expected: -1,
 	}
 	body, err = io.ReadAll(reader)
-	if err != nil {
-		return nil, wrapResponseDecodeError(err)
+	consumed = reader.read
+	if reader.excess {
+		consumed++
 	}
-	return body, nil
+	if err != nil {
+		return nil, consumed, wrapResponseDecodeError(err)
+	}
+	return body, consumed, nil
 }

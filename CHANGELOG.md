@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add `ReadBoundedBody` for callers that own the body and need the byte
+  count even when a read fails. It consumes at most one extra byte and
+  leaves draining and closing to the caller.
+
 ## [3.1.1] - 2026-12-31
 
 ### Fixed

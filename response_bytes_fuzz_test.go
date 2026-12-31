@@ -29,6 +29,14 @@ func FuzzReadResponseBytes(f *testing.F) {
 		} else if !errors.Is(err, ErrResponseBodyLimit) || body != nil {
 			t.Fatal("overflow admitted or retained partial bytes")
 		}
+		borrowed := bytes.NewReader(payload)
+		raw, consumed, readErr := ReadBoundedBody(borrowed, int64(maximum))
+		if consumed != int64(min(len(payload), maximum+1)) || int(consumed) != len(payload)-borrowed.Len() {
+			t.Fatal("borrowed stream consumption changed")
+		}
+		if !bytes.Equal(raw, body) || !errors.Is(readErr, ErrResponseBodyLimit) && err != nil || readErr != nil && err == nil {
+			t.Fatal("borrowed payload or limit handling changed")
+		}
 		if closed.Load() != 1 || reader.read > maximum+1 {
 			t.Fatal("body cleanup or one-byte probe bound changed")
 		}
