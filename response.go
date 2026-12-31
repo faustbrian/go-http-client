@@ -363,6 +363,7 @@ type boundedResponseReader struct {
 	limit     int64
 	read      int64
 	expected  int64
+	excess    bool
 }
 
 func (reader *boundedResponseReader) Read(buffer []byte) (int, error) {
@@ -378,6 +379,7 @@ func readBoundedResponse(reader *boundedResponseReader, buffer []byte) (int, err
 		var probe [1]byte
 		count, err := reader.reader.Read(probe[:])
 		if count > 0 {
+			reader.excess = true
 			limit := &ResponseLimitError{Limit: reader.limit}
 			// A Reader can deliver the excess byte and a failure together.
 			// EOF only marks the end of the oversized payload.

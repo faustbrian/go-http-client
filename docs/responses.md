@@ -15,6 +15,7 @@ The ownership contract is consistent across every exit path:
 | Retry-discarded response | Retry middleware boundedly drains and closes it before another attempt. |
 | Redirect-intermediate response | The standard `net/http` client closes it; caller owns only the final response. |
 | `DecodeResponse` or `DecodeJSONResponse` | Helper consumes ownership and always closes it. |
+| `ReadBoundedBody` | Caller owns the reader, including any draining and closure. |
 | `ReadResponseBytes` | Helper buffers a bounded raw body and always closes the admitted body. |
 | Rejected `ClassifyResponse` | Helper boundedly drains and closes it; accepted bodies stay caller-owned. |
 | `CopyResponse` and file/resume helpers | Ownership transfers after admission; see the precondition and temporary-mode exceptions below. Destinations remain caller-owned. |
@@ -68,6 +69,26 @@ causes and the returned raw bytes may contain sensitive data and remain the
 integration's responsibility. Reads and close are cooperative: use the body
 from a request with an appropriate context and timeout, rather than assuming
 the byte bound can interrupt arbitrary custom IO.
+
+### When the caller owns the stream
+
+Use `ReadBoundedBody` for a borrowed reader, for example when a carrier
+drains part of the unread body before closing it. The caller must supply
+a positive, trusted byte budget and a source with a deadline. This lower
+level operation has no default and does not apply the 1 GiB policy ceiling
+of `ReadResponseBytes`. It grows a buffer as bytes arrive. Allow room for
+buffer growth and simultaneous requests when setting the budget.
+
+```go
+payload, consumed, readErr := httpclient.ReadBoundedBody(response.Body, limit)
+closeErr := response.Body.Close()
+recordResponseBytes(consumed)
+```
+
+The count includes the overflow probe and bytes returned with a read
+failure. A failure returns no payload. Check read and close errors before
+turning a clean size rejection into a provider outcome. Use
+`ReadResponseBytes` instead when the helper should own the response.
 
 ## Typed decoding
 
