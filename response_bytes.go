@@ -3,6 +3,7 @@ package httpclient
 import (
 	"errors"
 	"io"
+	"math"
 	"net/http"
 )
 
@@ -65,4 +66,37 @@ func ReadBoundedBody(source io.Reader, maximum int64) (body []byte, consumed int
 		return nil, consumed, wrapResponseDecodeError(err)
 	}
 	return body, consumed, nil
+}
+
+// ProbeBody borrows source and returns up to maximum bytes plus one extra
+// byte to detect overflow. It does not close or drain the stream. Supply a
+// positive, trusted memory budget and a source with a deadline.
+//
+// The returned bytes include the probe and any partial data on read failure.
+// Only err == nil and exceeded == false establish a complete body. Overflow
+// alone is not a read error. A non-EOF failure on the probe sets both results.
+// Read failures wrap the original cause once in ResponseDecodeError. The
+// bytes and unwrapped cause are sensitive and must not be logged.
+//
+// Prefer ReadBoundedBody unless the protocol needs partial bytes or the
+// caller must replay the probe.
+func ProbeBody(source io.Reader, maximum int64) (prefix []byte, exceeded bool, err error) {
+	if nilLike(source) || maximum <= 0 {
+		return nil, false, ErrInvalidResponsePolicy
+	}
+	prefix, err = readBodyProbe(source, maximum)
+	if err != nil {
+		err = &ResponseDecodeError{Cause: err}
+	}
+	return prefix, int64(len(prefix)) > maximum, err
+}
+
+// readBodyProbe keeps the extra byte for cache replay and the original cause
+// for callers with their own error policy.
+func readBodyProbe(source io.Reader, maximum int64) ([]byte, error) {
+	budget := maximum
+	if budget < math.MaxInt64 {
+		budget++
+	}
+	return io.ReadAll(io.LimitReader(source, budget))
 }

@@ -74,7 +74,7 @@ func ReadFixture(reader io.Reader, options FixtureLoadOptions) (Fixture, error) 
 	if !ok {
 		return Fixture{}, fixturePersistenceError(ErrInvalidFixture)
 	}
-	payload, err := io.ReadAll(io.LimitReader(reader, maximum+1))
+	payload, err := readBodyProbe(reader, maximum)
 	if err != nil {
 		return Fixture{}, fixturePersistenceError(errors.Join(ErrInvalidFixture, err))
 	}
