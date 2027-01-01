@@ -717,7 +717,7 @@ func (policy *cachePolicy) capture(
 	if response.ContentLength > policy.maximumBody {
 		return CacheEntry{}, false, nil
 	}
-	content, err := io.ReadAll(io.LimitReader(response.Body, policy.maximumBody+1))
+	content, err := readBodyProbe(response.Body, policy.maximumBody)
 	if err != nil {
 		return CacheEntry{}, false, errors.Join(err, response.Body.Close())
 	}

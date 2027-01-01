@@ -396,7 +396,7 @@ func readFixtureBody(body io.ReadCloser, contentLength int64, maximum int64) ([]
 		_ = body.Close()
 		return nil, fixturePersistenceError(ErrFixtureBodyLimit)
 	}
-	content, readErr := io.ReadAll(io.LimitReader(body, maximum+1))
+	content, readErr := readBodyProbe(body, maximum)
 	closeErr := body.Close()
 	if readErr != nil {
 		return nil, fixturePersistenceError(errors.Join(ErrInvalidFixture, readErr, closeErr))

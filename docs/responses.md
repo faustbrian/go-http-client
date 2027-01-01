@@ -15,7 +15,7 @@ The ownership contract is consistent across every exit path:
 | Retry-discarded response | Retry middleware boundedly drains and closes it before another attempt. |
 | Redirect-intermediate response | The standard `net/http` client closes it; caller owns only the final response. |
 | `DecodeResponse` or `DecodeJSONResponse` | Helper consumes ownership and always closes it. |
-| `ReadBoundedBody` | Caller owns the reader, including any draining and closure. |
+| `ProbeBody`, `ReadBoundedBody` | Caller owns the reader, including any draining and closure. |
 | `ReadResponseBytes` | Helper buffers a bounded raw body and always closes the admitted body. |
 | Rejected `ClassifyResponse` | Helper boundedly drains and closes it; accepted bodies stay caller-owned. |
 | `CopyResponse` and file/resume helpers | Ownership transfers after admission; see the precondition and temporary-mode exceptions below. Destinations remain caller-owned. |
@@ -89,6 +89,25 @@ The count includes the overflow probe and bytes returned with a read
 failure. A failure returns no payload. Check read and close errors before
 turning a clean size rejection into a provider outcome. Use
 `ReadResponseBytes` instead when the helper should own the response.
+
+## Inspecting a partial body
+
+Use `ProbeBody` only when an incomplete response has meaning, such as a
+diagnostic prefix, or when a cache must replay every byte it took. It borrows
+the reader. Set a positive memory budget and bound the read lifetime. It
+does not inspect HTTP status or declared length. It returns at most one
+byte **beyond** the budget and leaves the rest unread.
+
+```go
+prefix, exceeded, readErr := httpclient.ProbeBody(response.Body, limit)
+```
+
+A clean excess byte sets `exceeded` without a read error. A reader can
+return that byte and fail in the same call. In that case both signals are
+present. Do not treat partial bytes as a complete response or as evidence
+that a write is safe to retry. Reader errors unwrap once to their original
+cause. Neither the prefix nor that cause is safe to log. The caller still
+owns cleanup.
 
 ## Typed decoding
 

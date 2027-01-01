@@ -222,6 +222,86 @@ func TestReadResponseBytesRetainsProbeFailure(t *testing.T) {
 	}
 }
 
+func TestProbeBodyRetainsTheProbeAndBorrowsTheStream(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name    string
+		input   string
+		maximum int64
+		want    string
+		excess  bool
+	}{
+		{"empty", "", 4, "", false},
+		{"under", "a", 2, "a", false},
+		{"exact", "\x00\xff", 2, "\x00\xff", false},
+		{"excess", "abcde", 2, "abc", true},
+		{"large ceiling", "data", math.MaxInt64, "data", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var closed atomic.Int64
+			stream := strings.NewReader(test.input)
+			body := &responseTestBody{Reader: stream, closed: &closed}
+			prefix, exceeded, err := ProbeBody(body, test.maximum)
+			if err != nil || exceeded != test.excess || string(prefix) != test.want ||
+				stream.Len() != len(test.input)-len(test.want) || closed.Load() != 0 {
+				t.Fatalf("length=%d excess=%t remaining=%d closes=%d error=%v", len(prefix), exceeded, stream.Len(), closed.Load(), err)
+			}
+			_ = body.Close()
+		})
+	}
+}
+
+func TestProbeBodySeparatesReadFailureFromActualExcess(t *testing.T) {
+	t.Parallel()
+
+	private := errors.New("private-cause")
+	forged := errors.Join(ErrResponseBodyLimit, private)
+	for _, test := range []struct {
+		name   string
+		before string
+		last   string
+		cause  error
+		excess bool
+	}{
+		{"before data", "", "", private, false},
+		{"partial", "", "a", private, false},
+		{"exact", "", "ab", private, false},
+		{"reader limit", "a", "b", forged, false},
+		{"overflow with failure", "ab", "c", forged, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			last := rawReadFunc(func(p []byte) (int, error) {
+				return copy(p, test.last), test.cause
+			})
+			prefix, exceeded, err := ProbeBody(io.MultiReader(strings.NewReader(test.before), last), 2)
+			if string(prefix) != test.before+test.last || exceeded != test.excess ||
+				errors.Unwrap(err) != test.cause || !errors.Is(err, private) {
+				t.Fatalf("length=%d excess=%t error=%v", len(prefix), exceeded, err)
+			}
+			if strings.Contains(err.Error(), private.Error()) {
+				t.Fatal("read error revealed private data")
+			}
+		})
+	}
+}
+
+func TestProbeBodyRejectsInvalidBudgetsAndMissingReaders(t *testing.T) {
+	t.Parallel()
+	var missing *strings.Reader
+	source := strings.NewReader("data")
+	for _, reader := range []io.Reader{nil, missing, source} {
+		for _, maximum := range []int64{-1, 0, 1} {
+			if reader == source && maximum > 0 {
+				continue
+			}
+			body, exceeded, err := ProbeBody(reader, maximum)
+			if body != nil || exceeded || !errors.Is(err, ErrInvalidResponsePolicy) || source.Len() != 4 {
+				t.Fatalf("invalid input: length=%d excess=%t error=%v", len(body), exceeded, err)
+			}
+		}
+	}
+}
+
 func TestReadBoundedBodyBorrowsTheSource(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {

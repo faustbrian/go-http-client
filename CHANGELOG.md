@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add `ProbeBody` for borrowed streams whose callers need to inspect partial
+  data or replay the excess byte. Read failures and overflow are independent.
+  The existing complete-body helpers still discard failed reads.
+
 ## [3.2.0] - 2026-12-31
 
 ### Added
