@@ -55,6 +55,24 @@ system trust roots, and HTTP/2 support.
 `ErrEgressDenied`. Its rendered text contains no host, IP address, path, query,
 userinfo, or resolver cause.
 
+## Pinning connections on a caller-owned transport
+
+Use `PinnedDialer.DialContext` as a direct transport's `DialContext` when you
+already own the transport and need only address admission and numeric dialing.
+Supply an `EgressResolver`, a `ContextDialer`, a positive `MaxAddresses` and an
+explicit `AllowAddress` predicate. Size the resolver itself for the workload:
+the limit bounds copying, validation and attempts, not the lookup's own work.
+
+No `EgressPolicy` defaults apply here. Your predicate decides whether to allow
+each unmapped IP, including metadata addresses. The caller still owns scheme,
+host, port, proxy, redirect and timeout policy. A proxy changes which endpoint
+the dialer sees. This does not enable `Config.Egress` on custom transports.
+
+Admission failures return `ErrEgressDenied` or your `Denied` sentinel. After
+admission, the dialer tries the original numeric addresses sequentially and
+returns the last connection error unchanged. That error can contain an address;
+do not log it as a sanitized denial.
+
 ## TLS trust and identity
 
 The package-owned transport defaults to TLS 1.2 or newer and platform roots.

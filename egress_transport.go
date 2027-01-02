@@ -25,12 +25,15 @@ func (transport egressRoundTripper) RoundTrip(request *http.Request) (*http.Resp
 	return transport.next.RoundTrip(request)
 }
 
-type egressContextDialer interface {
+// ContextDialer opens a connection to a numeric address. Implementations must
+// honor the context, support concurrent calls and return a non-nil connection
+// only on success. A successful connection belongs to the caller.
+type ContextDialer interface {
 	DialContext(context.Context, string, string) (net.Conn, error)
 }
 
 type egressDialer struct {
-	dialer egressContextDialer
+	dialer ContextDialer
 	policy *EgressPolicy
 }
 
@@ -84,9 +87,6 @@ func (dialer *egressDialer) resolve(
 	network string,
 	host string,
 ) ([]netip.Addr, error) {
-	if address, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
-		return []netip.Addr{address}, nil
-	}
 	lookupNetwork := "ip"
 	switch network {
 	case "tcp4":
@@ -94,7 +94,19 @@ func (dialer *egressDialer) resolve(
 	case "tcp6":
 		lookupNetwork = "ip6"
 	}
-	addresses, err := dialer.policy.resolver.LookupNetIP(ctx, lookupNetwork, host)
+	return resolveEgressAddresses(ctx, dialer.policy.resolver, lookupNetwork, host)
+}
+
+func resolveEgressAddresses(
+	ctx context.Context,
+	resolver EgressResolver,
+	lookupNetwork string,
+	host string,
+) ([]netip.Addr, error) {
+	if address, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		return []netip.Addr{address}, nil
+	}
+	addresses, err := resolver.LookupNetIP(ctx, lookupNetwork, host)
 	if err != nil {
 		return nil, err
 	}

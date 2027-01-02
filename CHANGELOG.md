@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add `PinnedDialer` for caller-owned transports that validate a bounded DNS
+  answer before connecting to any of its numeric addresses.
+
 ## [3.3.0] - 2027-01-01
 
 ### Added
