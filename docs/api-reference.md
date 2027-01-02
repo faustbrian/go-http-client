@@ -27,7 +27,7 @@ evidence, findings, and release gates.
 | Cache | cache middleware, stores, controls, provenance, schedulers, and invalidation |
 | Responses and transfers | `ReadResponseBytes`, `ReadBoundedBody`, `ProbeBody`, `ReadOptions`, status classification, typed decoding, drain, compression, range, copy, file, and resume APIs |
 | Scope and profiles | `PolicyScope`, resource keys, built-in profiles, overrides, resolved policy and provenance |
-| Egress and TLS | `EgressPolicy`, `TLSPolicy`, options, typed denial and pin errors |
+| Egress and TLS | `EgressPolicy`, `PinnedDialer`, `TLSPolicy`, options, typed denial and pin errors |
 | Observability | `BeginTelemetryObserver`, propagator ports, events, W3C context, metric labels, and slog adapter |
 | Testing | scripted replay, sanitized recorder, fixture schema, persistence, migrations, failure categories, and the `httpclienttest.Fake` stub transport |
 
